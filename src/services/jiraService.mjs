@@ -267,30 +267,38 @@ export async function fetchJiraReleaseData(requestJira, route, options = {}) {
     : [];
 
   const requestedVersion = String(options.versionName || '').trim();
+  const requestedVersionId = String(options.versionId || '').trim();
   const isExplicitAll = requestedVersion === '__ALL__';
   const unreleased = versions.filter((v) => !v.released);
 
   const selectedVersion = isExplicitAll
     ? null
-    : versions.find(
-        (v) => v.name.toLowerCase() === requestedVersion.toLowerCase()
-      ) ||
-      unreleased[0] ||
-      versions[0] ||
-      null;
+    : requestedVersionId
+      ? versions.find((v) => String(v.id) === requestedVersionId) || null
+      : versions.find(
+          (v) => v.name.toLowerCase() === requestedVersion.toLowerCase()
+        ) ||
+        (requestedVersion ? null : unreleased[0] || versions[0] || null);
+  const requestedVersionMissing = Boolean(!isExplicitAll && (requestedVersion || requestedVersionId) && !selectedVersion);
 
   const safeProjectKey = escapeJqlValue(selectedProject.key);
-  const jql = selectedVersion
+  const jql = requestedVersionMissing
+    ? null
+    : selectedVersion
     ? `project = "${safeProjectKey}" AND fixVersion = "${escapeJqlValue(selectedVersion.name)}" ORDER BY priority DESC, updated DESC`
     : `project = "${safeProjectKey}" ORDER BY priority DESC, updated DESC`;
 
-  const { issues, hasMore } = await searchIssuesPaginated(requestJira, route, jql);
+  const { issues, hasMore } = jql
+    ? await searchIssuesPaginated(requestJira, route, jql)
+    : { issues: [], hasMore: false };
 
   let scopeMode = 'version';
   if (isExplicitAll) {
     scopeMode = 'all-issues';
   } else if (versions.length === 0) {
     scopeMode = 'no-versions';
+  } else if (requestedVersionMissing) {
+    scopeMode = 'version-not-found';
   }
 
   return {

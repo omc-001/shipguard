@@ -48,6 +48,7 @@ modules:
       tools:
         - check-release-readiness
         - my-release-blockers
+        - path-to-go-preview
   action:
     - key: evaluate-release-gate
       name: Evaluate Release Gate
@@ -182,6 +183,29 @@ modules:
           type: string
           required: false
           description: Optional Jira fixVersion name.
+    - key: path-to-go-preview
+      name: Path to GO Preview
+      function: mcpPathToGoPreview
+      actionVerb: GET
+      description: >
+        Read-only preview of the score-changing ShipGuard actions and human team fixes
+        needed for a Jira release, including the projected score and verdict.
+      inputs:
+        projectKey:
+          title: Project Key
+          type: string
+          required: true
+          description: Jira project key containing the release.
+        versionName:
+          title: Release Version Name
+          type: string
+          required: false
+          description: Jira fixVersion name. Provide this or versionId.
+        versionId:
+          title: Release Version ID
+          type: string
+          required: false
+          description: Jira fixVersion ID. Provide this or versionName.
   function:
     - key: resolver
       handler: jira-global-page.handler
@@ -199,6 +223,8 @@ modules:
       handler: mcp.checkReleaseReadiness
     - key: mcpMyReleaseBlockers
       handler: mcp.myReleaseBlockers
+    - key: mcpPathToGoPreview
+      handler: mcp.pathToGoPreview
 resources:
   - key: main-ui-kit
     path: src/frontend/main-ui-kit

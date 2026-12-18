@@ -4,6 +4,7 @@ import {
   extractTextFromAdf,
   detectAcceptanceCriteria,
   analyzeSingleIssueRisk,
+  fetchJiraReleaseData,
 } from '../src/services/jiraService.mjs';
 import { analyzeConfluencePage, fetchConfluenceReleaseData } from '../src/services/confluenceService.mjs';
 import { buildDemoScenario, buildPathToGoActions, executeApprovedPathToGoActions } from '../src/services/releaseEvaluator.mjs';
@@ -93,6 +94,50 @@ describe('Jira & Confluence Release Services', () => {
     assert.ok(text.includes('Acceptance Criteria'));
     assert.equal(detectAcceptanceCriteria({ description: adf }), true);
     assert.equal(detectAcceptanceCriteria({ description: null, labels: [] }), false);
+  });
+
+  it('fetches Jira release issues from multiple JQL pages beyond the former 50-issue cap', async () => {
+    const requests = [];
+    const route = (strings, ...values) => strings.reduce((out, part, index) => out + part + (values[index] || ''), '');
+    const requestJira = async (path, options = {}) => {
+      if (path.startsWith('/rest/api/3/project/search')) return { ok: true, json: async () => ({ values: [{ id: '12', key: 'PRJ', name: 'Project' }] }) };
+      if (path === '/rest/api/3/project/PRJ/versions') return { ok: true, json: async () => [] };
+      const body = JSON.parse(options.body);
+      requests.push(body);
+      const first = Array.from({ length: 60 }, (_, index) => ({ key: `PRJ-${index + 1}`, fields: { summary: `Ticket ${index + 1}` } }));
+      const second = Array.from({ length: 7 }, (_, index) => ({ key: `PRJ-${index + 61}`, fields: { summary: `Ticket ${index + 61}` } }));
+      return !body.nextPageToken
+        ? { ok: true, json: async () => ({ issues: first, nextPageToken: 'page-2', isLast: false }) }
+        : { ok: true, json: async () => ({ issues: second, isLast: true }) };
+    };
+
+    const result = await fetchJiraReleaseData(requestJira, route, { projectKey: 'PRJ', versionName: '__ALL__' });
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].nextPageToken, 'page-2');
+    assert.equal(result.issues.length, 67);
+    assert.equal(result.issues.at(-1).key, 'PRJ-67');
+    assert.equal(result.issuesHasMore, false);
+  });
+
+  it('selects an explicit version ID and does not fall back to all issues for a missing version', async () => {
+    const searches = [];
+    const route = (strings, ...values) => strings.reduce((out, part, index) => out + part + (values[index] || ''), '');
+    const requestJira = async (path, options = {}) => {
+      if (path.startsWith('/rest/api/3/project/search')) return { ok: true, json: async () => ({ values: [{ id: '12', key: 'PRJ', name: 'Project' }] }) };
+      if (path === '/rest/api/3/project/PRJ/versions') return { ok: true, json: async () => [{ id: 'v-42', name: 'Release 42', released: false }] };
+      searches.push(JSON.parse(options.body));
+      return { ok: true, json: async () => ({ issues: [], isLast: true }) };
+    };
+
+    const selected = await fetchJiraReleaseData(requestJira, route, { projectKey: 'PRJ', versionId: 'v-42' });
+    assert.equal(selected.selectedVersion.name, 'Release 42');
+    assert.match(searches[0].jql, /fixVersion = "Release 42"/);
+
+    const missing = await fetchJiraReleaseData(requestJira, route, { projectKey: 'PRJ', versionName: 'Not a release' });
+    assert.equal(missing.selectedVersion, null);
+    assert.equal(missing.scopeMode, 'version-not-found');
+    assert.deepEqual(missing.issues, []);
+    assert.equal(searches.length, 1);
   });
 
   it('identifies individual issue risks for the Jira Issue Panel', () => {

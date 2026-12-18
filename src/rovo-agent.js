@@ -31,12 +31,15 @@ export async function evaluateRelease(payload = {}) {
     confluencePage: {
       title: confluence.pageTitle,
       url: confluence.pageUrl,
+      available: confluence.available,
+      verified: confluence.verified,
       hasReleaseNotes: confluence.hasReleaseNotes,
       hasRollbackPlan: confluence.hasRollbackPlan,
       hasQaSignoff: confluence.hasQaSignoff,
     },
     deductions: report.deductions,
     passedChecks: report.passedChecks,
+    unverifiedChecks: report.unverifiedChecks,
   };
 }
 

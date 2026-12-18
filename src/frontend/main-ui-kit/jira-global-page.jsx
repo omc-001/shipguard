@@ -506,7 +506,7 @@ const App = () => {
               title={`${report.verdictLabel} — Ship Confidence Score: ${report.score} / 100`}
             >
               <Stack space="space.150">
-                <Inline space="space.200" alignBlock="center">
+                <Inline space="space.200" alignBlock="center" shouldWrap>
                   <Lozenge appearance={lozengeAppearance(report.verdict)} isBold>
                     {report.verdict} ({report.score}/100)
                   </Lozenge>

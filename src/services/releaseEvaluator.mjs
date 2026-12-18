@@ -307,6 +307,7 @@ export async function evaluateReleaseReadiness({
   siteUrl = '',
   projectKey = '',
   versionName = '',
+  versionId = '',
   demoScenario = '',
 }) {
   const resolvedSiteUrl = await resolveSiteUrl(requestJira, route, siteUrl);
@@ -338,6 +339,7 @@ export async function evaluateReleaseReadiness({
   const jiraData = await fetchJiraReleaseData(requestJira, route, {
     projectKey,
     versionName,
+    versionId,
   });
 
   const confluenceData = await fetchConfluenceReleaseData(requestConfluence, route, {

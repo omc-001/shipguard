@@ -50,15 +50,17 @@ function makeDemoApi(projectKey = 'SG') {
 
     if (path === '/rest/api/3/search/jql' && method === 'POST') {
       const { jql } = JSON.parse(options.body);
+      const requestedVersion = jql.match(/fixVersion = "([^"]+)"/)?.[1];
       const found = jql.includes('labels =')
         ? issues.filter((issue) => issue.fields.labels.includes(DEMO_LABEL))
-        : issues.filter((issue) => issue.fields.fixVersions.some((version) => jql.includes(version.name)));
+        : issues.filter((issue) => issue.fields.fixVersions.some((version) => version.name === requestedVersion || version.id === requestedVersion));
       return response(200, { issues: found.map((issue) => structuredClone(issue)) });
     }
 
     if (path === '/rest/api/3/issue' && method === 'POST') {
       const fields = JSON.parse(options.body).fields;
       const created = {
+        id: String(nextIssue),
         key: `${projectKey}-${nextIssue++}`,
         fields: {
           ...fields,
@@ -67,26 +69,28 @@ function makeDemoApi(projectKey = 'SG') {
         },
       };
       issues.push(created);
-      return response(201, { key: created.key });
+      return response(201, { id: created.id, key: created.key });
     }
 
-    const issueKey = path.match(/^\/rest\/api\/3\/issue\/(SG-\d+)$/)?.[1];
-    if (issueKey && method === 'DELETE') {
-      const index = issues.findIndex((issue) => issue.key === issueKey);
+    const issueId = path.match(/^\/rest\/api\/3\/issue\/([A-Za-z0-9-]+)$/)?.[1];
+    if (issueId && method === 'DELETE') {
+      const index = issues.findIndex((issue) => issue.id === issueId || issue.key === issueId);
       if (index >= 0) issues.splice(index, 1);
+      else return response(404, {});
       return response(204, null);
     }
-    if (issueKey && method === 'PUT') {
-      const issue = issues.find((item) => item.key === issueKey);
+    if (issueId && method === 'PUT') {
+      const issue = issues.find((item) => item.id === issueId || item.key === issueId);
       const { fields } = JSON.parse(options.body);
       issue.fields.fixVersions = fields.fixVersions.map(({ id }) => ({ id, name: versions.find((item) => item.id === id).name }));
       return response(204, null);
     }
 
-    const versionId = path.match(/^\/rest\/api\/3\/version\/(\d+)\/removeAndSwap$/)?.[1];
-    if (versionId && method === 'POST') {
+    const versionId = path.match(/^\/rest\/api\/3\/version\/(\d+)$/)?.[1];
+    if (versionId && method === 'DELETE') {
       const index = versions.findIndex((item) => item.id === versionId);
       if (index >= 0) versions.splice(index, 1);
+      else return response(404, {});
       return response(204, null);
     }
 
@@ -116,12 +120,20 @@ function makeDemoApi(projectKey = 'SG') {
     if (pageId && method === 'DELETE') {
       const index = pages.findIndex((page) => page.id === pageId);
       if (index >= 0) pages.splice(index, 1);
+      else return response(404, {});
       return response(204, null);
     }
     throw new Error(`Unexpected Confluence mock request: ${method} ${path}`);
   };
 
   return { requestJira, requestConfluence, versions, issues, pages, priorities };
+}
+
+async function loadWithProvenance(api, projectKey = 'SG') {
+  const provenance = { issues: [], versions: [], pages: [] };
+  const result = await loadDemoData({ ...api, route, projectKey,
+    onRecordCreated: async (type, record) => provenance[type].push(record) });
+  return { result, provenance };
 }
 
 function route(strings, ...values) {
@@ -131,8 +143,10 @@ function route(strings, ...values) {
 describe('ShipGuard demo data', () => {
   it('loads the same managed demo records on repeat clicks instead of duplicating them', async () => {
     const api = makeDemoApi();
-    const first = await loadDemoData({ ...api, route, projectKey: 'SG' });
-    const second = await loadDemoData({ ...api, route, projectKey: 'SG' });
+    const firstRun = await loadWithProvenance(api);
+    const secondRun = await loadWithProvenance(api);
+    const first = firstRun.result;
+    const second = secondRun.result;
 
     assert.equal(first.ok, true);
     assert.equal(first.versionName, DEMO_VERSION_NAME);
@@ -141,6 +155,13 @@ describe('ShipGuard demo data', () => {
     assert.equal(api.versions.length, 3);
     assert.equal(api.issues.length, 5);
     assert.equal(api.pages.length, 3);
+    assert.equal(firstRun.provenance.versions.length, 3);
+    assert.equal(firstRun.provenance.issues.length, 5);
+    assert.equal(firstRun.provenance.pages.length, 3);
+    assert.deepEqual(firstRun.provenance.versions.map((item) => item.id).sort(), api.versions.map((item) => item.id).sort());
+    assert.deepEqual(firstRun.provenance.issues.map((item) => item.id).sort(), api.issues.map((item) => item.id).sort());
+    assert.deepEqual(firstRun.provenance.pages.map((item) => item.id).sort(), api.pages.map((item) => item.id).sort());
+    assert.equal(secondRun.provenance.versions.length + secondRun.provenance.issues.length + secondRun.provenance.pages.length, 0);
     assert.deepEqual(first.releases.map((release) => release.key), ['almost-ready', 'blocked', 'ready-to-go']);
     assert.equal(first.releases[0].issues.length, 3);
     assert.equal(first.releases[1].issues.length, 2);
@@ -150,7 +171,7 @@ describe('ShipGuard demo data', () => {
 
   it('recognizes only ShipGuard-tagged demo records and safely removes them', async () => {
     const api = makeDemoApi();
-    await loadDemoData({ ...api, route, projectKey: 'SG' });
+    const { provenance } = await loadWithProvenance(api);
     assert.ok(api.issues.every(isManagedDemoIssue));
     assert.ok(api.versions.every(isManagedDemoVersion));
     assert.ok(api.pages.every(isManagedDemoPage));
@@ -158,21 +179,29 @@ describe('ShipGuard demo data', () => {
     assert.equal(isManagedDemoVersion({ name: DEMO_VERSION_NAME, description: 'Human release version' }), false);
     assert.equal(isManagedDemoPage({ title: DEMO_PAGE_TITLE, body: { storage: { value: '<p>Human page</p>' } } }), false);
 
-    const removed = await removeDemoData({ ...api, route, projectKey: 'SG' });
-    const removedAgain = await removeDemoData({ ...api, route, projectKey: 'SG' });
+    api.issues.push({ id: 'untracked-issue', key: 'SG-900', fields: {
+      labels: [DEMO_LABEL], summary: '[ShipGuard Demo] User-owned ticket',
+      description: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: DEMO_MARKER }] }] },
+      fixVersions: [],
+    } });
+    api.versions.push({ id: '900', name: 'User release with demo marker', description: DEMO_MARKER });
+    api.pages.push({ id: '900', title: `${DEMO_PAGE_TITLE} — blocked — SG`, body: { storage: { value: `<p>${DEMO_MARKER}</p>` } } });
+
+    const removed = await removeDemoData({ ...api, route, projectKey: 'SG', recordIds: provenance });
+    const removedAgain = await removeDemoData({ ...api, route, projectKey: 'SG', recordIds: provenance });
     assert.equal(removed.ok, true);
     assert.equal(removed.removedIssues, 5);
     assert.equal(removed.versionRemoved, true);
     assert.equal(removed.pageRemoved, true);
     assert.equal(removedAgain.ok, true);
-    assert.equal(api.versions.length, 0);
-    assert.equal(api.issues.length, 0);
-    assert.equal(api.pages.length, 0);
+    assert.deepEqual(api.versions.map((item) => item.id), ['900']);
+    assert.deepEqual(api.issues.map((item) => item.id), ['untracked-issue']);
+    assert.deepEqual(api.pages.map((item) => item.id), ['900']);
   });
 
   it('keeps the demo version when an unrelated issue still references it', async () => {
     const api = makeDemoApi();
-    await loadDemoData({ ...api, route, projectKey: 'SG' });
+    const { provenance } = await loadWithProvenance(api);
     const version = api.versions[0];
     api.issues.push({
       key: 'SG-900',
@@ -184,7 +213,7 @@ describe('ShipGuard demo data', () => {
       },
     });
 
-    const removed = await removeDemoData({ ...api, route, projectKey: 'SG' });
+    const removed = await removeDemoData({ ...api, route, projectKey: 'SG', recordIds: provenance });
     assert.equal(removed.removedIssues, 5);
     assert.equal(removed.versionRemoved, false);
     assert.equal(api.versions.length, 1);
