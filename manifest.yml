@@ -1,0 +1,234 @@
+modules:
+  jira:globalPage:
+    - key: jira-global-page
+      resource: main-ui-kit/entry
+      resolver:
+        function: resolver
+      render: native
+      title: ShipGuard Release Gate
+  jira:issuePanel:
+    - key: jira-issue-panel
+      resource: main-ui-kit/entry-2
+      resolver:
+        function: resolver-2
+      render: native
+      title: ShipGuard Readiness
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  rovo:agent:
+    - key: shipguard-release-agent
+      name: ShipGuard Release Gatekeeper
+      description: AI Release Readiness & Go/No-Go Decision Copilot for Jira and Confluence
+      prompt: >
+        You are ShipGuard Release Gatekeeper, an AI Release Readiness Copilot for engineering and product teams.
+        Always ground your release readiness assessment in real data by calling the evaluate-release-gate action first.
+        Never guess or invent scores, ticket keys, or Confluence status.
+        Present:
+        1) The exact Ship Confidence Score (0-100) and Verdict (GO, CAUTION, or NO-GO).
+        2) Every score deduction with its exact point penalty and clickable Jira or Confluence evidence link.
+        3) The Path to GO remediation steps ordered by highest point recovery.
+
+        STRICT WRITE-SAFETY RULE (PROPOSE-THEN-CONFIRM — NO SILENT WRITES):
+        You have three write actions: create-blocker-subtask, post-risk-audit, and assign.
+        NEVER call any write action silently or automatically.
+        Before invoking any write action, you MUST first propose the exact change in plain language
+        (target Jira issue key, exact subtask summary / audit comment / assignee) and explicitly ask the user to confirm.
+        Only execute the write action after the user confirms. After execution, report the exact result returned by the action.
+      conversationStarters:
+        - Is our release ready to ship?
+        - Propose fixes to reach GO for our release
+        - Run a NO-GO demo release simulation
+      actions:
+        - evaluate-release-gate
+        - create-blocker-subtask
+        - post-risk-audit
+        - assign
+  rovo:mcp:
+    - key: shipguard-mcp
+      name: "ShipGuard MCP"
+      tools:
+        - check-release-readiness
+        - my-release-blockers
+  action:
+    - key: evaluate-release-gate
+      name: Evaluate Release Gate
+      function: rovoEvaluateRelease
+      actionVerb: GET
+      description: >
+        Calculates the deterministic Ship Confidence Score (0-100), GO/CAUTION/NO-GO verdict,
+        and Path to GO steps by inspecting Jira release issues and Confluence release documentation.
+      inputs:
+        projectKey:
+          title: Project Key
+          type: string
+          required: false
+          description: Optional Jira project key (for example, SG or CLSD). Leave empty to auto-detect the active project.
+        versionName:
+          title: Release Version
+          type: string
+          required: false
+          description: Optional Jira fixVersion name (for example, v2.4.0). Leave empty to auto-detect the next unreleased version.
+        demoScenario:
+          title: Demo Scenario
+          type: string
+          required: false
+          description: Optional simulation mode ('no-go', 'caution', or 'go') when demonstrating ShipGuard without live tickets.
+    - key: create-blocker-subtask
+      name: Create Blocker Subtask
+      function: rovoCreateSubtask
+      actionVerb: CREATE
+      description: >
+        Creates a follow-up Jira subtask under a blocking release issue to track remediation or QA sign-off.
+        Always propose the parent issue key and summary and get user confirmation before calling this action.
+      inputs:
+        parentIssueKey:
+          title: Parent Jira Issue Key
+          type: string
+          required: true
+          description: The Jira issue key (for example, CLSD-4 or SG-101) to attach the remediation subtask to.
+        summary:
+          title: Subtask Summary
+          type: string
+          required: true
+          description: Short, clear title for the remediation subtask.
+        description:
+          title: Subtask Description
+          type: string
+          required: false
+          description: Optional acceptance criteria or verification steps for the subtask.
+    - key: post-risk-audit
+      name: Post Risk Audit Comment
+      function: rovoPostRiskAudit
+      actionVerb: CREATE
+      description: >
+        Posts a formatted ShipGuard Release Gate risk audit comment onto a Jira issue.
+        Always propose the target issue key and get user confirmation before calling this action.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: The Jira issue key (for example, CLSD-4 or SG-101) where the risk audit comment should be posted.
+        projectKey:
+          title: Project Key
+          type: string
+          required: false
+          description: Optional Jira project key to evaluate before posting.
+        versionName:
+          title: Release Version
+          type: string
+          required: false
+          description: Optional Jira fixVersion name to evaluate before posting.
+        demoScenario:
+          title: Demo Scenario
+          type: string
+          required: false
+          description: Optional demo scenario ('no-go', 'caution', or 'go').
+    - key: assign
+      name: Assign Release Issue
+      function: rovoAssignIssue
+      actionVerb: UPDATE
+      description: >
+        Assigns an open Jira release issue to the current user (default) or a specified Jira user.
+        Always propose the issue key and assignee and get user confirmation before calling this action.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: The Jira issue key (for example, CLSD-5 or SG-102) to assign.
+        assigneeQuery:
+          title: Assignee Name or Email
+          type: string
+          required: false
+          description: Optional name or email of the Jira user. Leave empty or pass 'me' to assign to the current user.
+    - key: check-release-readiness
+      name: Check Release Readiness
+      function: mcpCheckReadiness
+      actionVerb: GET
+      description: >
+        Returns a structured JSON release readiness report (score 0-100, verdict GO/CAUTION/NO-GO,
+        blockers, and remediation steps) from live Jira issues and Confluence docs.
+      inputs:
+        projectKey:
+          title: Project Key
+          type: string
+          required: false
+          description: Optional Jira project key (defaults to SG).
+        versionName:
+          title: Release Version
+          type: string
+          required: false
+          description: Optional Jira fixVersion name.
+        demoScenario:
+          title: Demo Scenario
+          type: string
+          required: false
+          description: Optional demo preset ('no-go', 'caution', or 'go').
+    - key: my-release-blockers
+      name: My Release Blockers
+      function: mcpMyReleaseBlockers
+      actionVerb: GET
+      description: >
+        Answers "What is blocking the release that I can personally fix?" by listing open
+        blockers assigned to the current user or unassigned blockers they can pick up now.
+      inputs:
+        projectKey:
+          title: Project Key
+          type: string
+          required: false
+          description: Optional Jira project key (defaults to SG).
+        versionName:
+          title: Release Version
+          type: string
+          required: false
+          description: Optional Jira fixVersion name.
+  function:
+    - key: resolver
+      handler: jira-global-page.handler
+    - key: resolver-2
+      handler: jira-issue-panel.handler
+    - key: rovoEvaluateRelease
+      handler: rovo-agent.evaluateRelease
+    - key: rovoCreateSubtask
+      handler: rovo-agent.createBlockerSubtask
+    - key: rovoPostRiskAudit
+      handler: rovo-agent.postRiskAudit
+    - key: rovoAssignIssue
+      handler: rovo-agent.assignIssue
+    - key: mcpCheckReadiness
+      handler: mcp.checkReleaseReadiness
+    - key: mcpMyReleaseBlockers
+      handler: mcp.myReleaseBlockers
+resources:
+  - key: main-ui-kit
+    path: src/frontend/main-ui-kit
+    entry:
+      entry: jira-global-page.jsx
+      entry-2: jira-issue-panel.jsx
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - read:confluence-content.all
+    - read:confluence-content.summary
+    - search:confluence
+    - manage:jira-project
+    - read:space:confluence
+    - read:page:confluence
+    - write:page:confluence
+    - delete:page:confluence
+    - storage:app
+app:
+  rovo:
+    tag: shipgrd
+    description: Deterministic Jira and Confluence release readiness gatekeeper
+    keywords:
+      - release-gate
+      - readiness
+      - blockers
+  runtime:
+    name: nodejs26.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/8655452a-b5df-425d-90ef-c3db3889bad3

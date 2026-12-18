@@ -1,0 +1,452 @@
+import { calculateShipScore } from '../engine/scoreEngine.mjs';
+import {
+  fetchJiraReleaseData,
+  normalizeJiraIssue,
+  analyzeSingleIssueRisk,
+} from './jiraService.mjs';
+import { fetchConfluenceReleaseData } from './confluenceService.mjs';
+
+const DONE_STATUSES = new Set(['done', 'closed', 'resolved', 'released']);
+
+export async function resolveSiteUrl(requestJira, route, fallbackUrl = '') {
+  if (fallbackUrl) return String(fallbackUrl).replace(/\/+$/, '');
+  try {
+    const res = await requestJira(route`/rest/api/3/serverInfo`);
+    if (res.ok) {
+      const info = await res.json();
+      if (info.baseUrl) return String(info.baseUrl).replace(/\/+$/, '');
+    }
+  } catch (_) {
+    // Fallback to relative paths if serverInfo is unavailable
+  }
+  return '';
+}
+
+export function buildDemoScenario(scenario = 'caution', siteUrl = '') {
+  const base = String(siteUrl || '').replace(/\/+$/, '');
+  const now = new Date().toISOString();
+
+  if (scenario === 'no-go') {
+    return {
+      mode: 'demo',
+      scenario: 'no-go',
+      project: { key: 'SG', name: 'ShipGuard Core' },
+      version: { id: 'v2.4.0', name: 'v2.4.0', released: false },
+      issues: [
+        {
+          key: 'SG-101',
+          summary: 'Payment webhook drops idempotency key on retry',
+          status: 'In Progress',
+          priority: 'Blocker',
+          assignee: 'Alex Rivera',
+          hasAcceptanceCriteria: true,
+          updatedAt: now,
+        },
+        {
+          key: 'SG-102',
+          summary: 'Session token expires early under concurrent requests',
+          status: 'To Do',
+          priority: 'High',
+          assignee: null,
+          hasAcceptanceCriteria: false,
+          updatedAt: now,
+        },
+        {
+          key: 'SG-103',
+          summary: 'Audit log export CSV formatting',
+          status: 'Done',
+          priority: 'Medium',
+          assignee: 'Alex Rivera',
+          hasAcceptanceCriteria: true,
+          updatedAt: now,
+        },
+      ],
+      confluence: {
+        found: true,
+        hasReleaseNotes: true,
+        hasRollbackPlan: false,
+        hasQaSignoff: false,
+        pageTitle: 'Release v2.4.0 Readiness Plan',
+        pageUrl: base ? `${base}/wiki` : '/wiki',
+      },
+    };
+  }
+
+  if (scenario === 'go') {
+    return {
+      mode: 'demo',
+      scenario: 'go',
+      project: { key: 'SG', name: 'ShipGuard Core' },
+      version: { id: 'v2.4.0', name: 'v2.4.0', released: false },
+      issues: [
+        {
+          key: 'SG-101',
+          summary: 'Payment webhook idempotency guard',
+          status: 'Done',
+          priority: 'Blocker',
+          assignee: 'Alex Rivera',
+          hasAcceptanceCriteria: true,
+          updatedAt: now,
+        },
+        {
+          key: 'SG-102',
+          summary: 'Session token refresh hardening',
+          status: 'Done',
+          priority: 'High',
+          assignee: 'Alex Rivera',
+          hasAcceptanceCriteria: true,
+          updatedAt: now,
+        },
+        {
+          key: 'SG-103',
+          summary: 'Audit log export CSV formatting',
+          status: 'Done',
+          priority: 'Medium',
+          assignee: 'Alex Rivera',
+          hasAcceptanceCriteria: true,
+          updatedAt: now,
+        },
+      ],
+      confluence: {
+        found: true,
+        hasReleaseNotes: true,
+        hasRollbackPlan: true,
+        hasQaSignoff: true,
+        pageTitle: 'Release v2.4.0 Readiness Plan',
+        pageUrl: base ? `${base}/wiki` : '/wiki',
+      },
+    };
+  }
+
+  return {
+    mode: 'demo',
+    scenario: 'caution',
+    project: { key: 'SG', name: 'ShipGuard Core' },
+    version: { id: 'v2.4.0', name: 'v2.4.0', released: false },
+    issues: [
+      {
+        key: 'SG-101',
+        summary: 'Payment webhook idempotency guard',
+        status: 'Done',
+        priority: 'Blocker',
+        assignee: 'Alex Rivera',
+        hasAcceptanceCriteria: true,
+        updatedAt: now,
+      },
+      {
+        key: 'SG-102',
+        summary: 'Search index latency spike on large filters',
+        status: 'In Progress',
+        priority: 'High',
+        assignee: 'Alex Rivera',
+        hasAcceptanceCriteria: true,
+        updatedAt: now,
+      },
+      {
+        key: 'SG-103',
+        summary: 'Audit log export CSV formatting',
+        status: 'Done',
+        priority: 'Medium',
+        assignee: 'Alex Rivera',
+        hasAcceptanceCriteria: true,
+        updatedAt: now,
+      },
+    ],
+    confluence: {
+      found: true,
+      hasReleaseNotes: true,
+      hasRollbackPlan: false,
+      hasQaSignoff: true,
+      pageTitle: 'Release v2.4.0 Readiness Plan',
+      pageUrl: base ? `${base}/wiki` : '/wiki',
+    },
+  };
+}
+
+/** Creates a reviewable proposal. Only the assignment group can directly recover score. */
+export function buildPathToGoActions(evaluation) {
+  const issues = Array.isArray(evaluation?.issues) ? evaluation.issues : [];
+  const deductions = evaluation?.report?.deductions || [];
+  const projectKey = evaluation?.selectedProject?.key || '';
+  const versionName = evaluation?.selectedVersion?.name || 'Active Release';
+  const open = issues.filter((issue) => !DONE_STATUSES.has(String(issue.status || '').toLowerCase()));
+  const actions = [];
+  const unassigned = open.filter((issue) => !issue.assignee);
+  const assignmentPenalty = deductions.find((item) => item.ruleId === 'UNASSIGNED_ISSUE');
+  if (unassigned.length && assignmentPenalty) actions.push({
+    id: 'assign-unassigned', type: 'assign', issueKeys: unassigned.map((issue) => issue.key),
+    label: `Assign ${unassigned.length} unassigned issue(s) to you`,
+    detail: unassigned.map((issue) => `${issue.key}: ${issue.summary}`).join('; '),
+    scoreChanging: true, pointsRecovered: assignmentPenalty.pointsDeducted,
+    effort: assignmentPenalty.effort,
+  });
+
+  const staleEvidence = deductions.find((item) => item.ruleId === 'STALE_IN_PROGRESS')?.evidence || [];
+  const staleIssue = open.find((issue) => staleEvidence.some((item) => item.label === issue.key));
+  if (staleIssue) actions.push({
+    id: `nudge-${staleIssue.key}`, type: 'comment', issueKey: staleIssue.key,
+    label: `Post a check-in on stale issue ${staleIssue.key}`,
+    detail: 'Asks the owner for a current status and blockers; this comment alone does not recover score.',
+    commentLines: [`ShipGuard check-in for ${versionName}`, 'Please update the current status, next step, and any blocker for this stale release issue.'],
+  });
+
+  const blocker = open.find((issue) => ['blocker', 'highest'].includes(String(issue.priority || '').toLowerCase()));
+  if (blocker && projectKey) actions.push({
+    id: `subtask-${blocker.key}`, type: 'subtask', issueKey: blocker.key, projectKey,
+    summary: `[ShipGuard] Verify release blocker ${blocker.key}`,
+    label: `Create a blocker follow-up subtask under ${blocker.key}`,
+    detail: 'Tracks investigation and verification; the parent stays a blocker until someone resolves or descopes it.',
+  });
+
+  const missingAcEvidence = deductions.find((item) => item.ruleId === 'MISSING_AC')?.evidence || [];
+  const missingAc = issues.find((issue) => missingAcEvidence.some((item) => item.label === issue.key));
+  if (missingAc) actions.push({
+    id: `request-ac-${missingAc.key}`, type: 'comment', issueKey: missingAc.key,
+    label: `Request acceptance criteria on ${missingAc.key}`,
+    detail: 'Requests testable criteria; the score changes after the issue is edited and re-evaluated.',
+    commentLines: ['ShipGuard request: please add testable Acceptance Criteria (Given/When/Then or verification steps) to this issue.'],
+  });
+
+  if (!evaluation.confluence?.hasRollbackPlan && evaluation.confluence?.spaceId) actions.push({
+    id: 'rollback-draft', type: 'confluenceDraft', spaceId: evaluation.confluence.spaceId,
+    title: `[Draft] ${versionName} Rollback Plan`,
+    label: 'Create a rollback plan draft in Confluence',
+    detail: 'Creates an editable draft. It does not count as a verified rollback plan or recover score.',
+  });
+  return actions;
+}
+
+/** Executes only the selected actions that were loaded from the server-side proposal. */
+export async function executeApprovedPathToGoActions({ requestJira, requestConfluence, route, accountId, actions = [] }) {
+  const results = [];
+  let subtaskTypeId;
+  for (const action of actions) {
+    try {
+      if (action.type === 'assign') {
+        if (!accountId) throw new Error('Could not identify your Atlassian account for assignment.');
+        for (const issueKey of action.issueKeys || []) {
+          try {
+            const response = await requestJira(route`/rest/api/3/issue/${issueKey}/assignee`, {
+              method: 'PUT', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+              body: JSON.stringify({ accountId }),
+            });
+            results.push({ id: `${action.id}-${issueKey}`, ok: response.ok,
+              message: response.ok ? `Assigned ${issueKey} to you.` : `Failed: Jira rejected assignment for ${issueKey} (HTTP ${response.status}).` });
+          } catch (error) {
+            results.push({ id: `${action.id}-${issueKey}`, ok: false,
+              message: `Failed: ${error?.message || `Could not assign ${issueKey}.`}` });
+          }
+        }
+      } else if (action.type === 'comment') {
+        const response = await requestJira(route`/rest/api/3/issue/${action.issueKey}/comment`, {
+          method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ body: { type: 'doc', version: 1, content: (action.commentLines || []).map((line) => ({
+            type: 'paragraph', content: [{ type: 'text', text: line }],
+          })) } }),
+        });
+        if (!response.ok) throw new Error(`Jira rejected the comment (HTTP ${response.status}).`);
+        results.push({ id: action.id, type: action.type, ok: true, message: `Posted the requested comment on ${action.issueKey}.` });
+      } else if (action.type === 'subtask') {
+        if (!subtaskTypeId) {
+          const project = await requestJira(route`/rest/api/3/project/${action.projectKey}`);
+          if (!project.ok) throw new Error(`Could not read project issue types (HTTP ${project.status}).`);
+          subtaskTypeId = (await project.json()).issueTypes?.find((item) => item.subtask)?.id || null;
+        }
+        if (!subtaskTypeId) throw new Error('This project does not expose a subtask issue type.');
+        const response = await requestJira(route`/rest/api/3/issue`, {
+          method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields: { project: { key: action.projectKey }, parent: { key: action.issueKey },
+            summary: action.summary, issuetype: { id: subtaskTypeId },
+            ...(accountId ? { assignee: { accountId } } : {}),
+            description: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Track investigation, verification, and resolution of this release blocker.' }] }] },
+          } }),
+        });
+        if (!response.ok) throw new Error(`Jira rejected the subtask (HTTP ${response.status}).`);
+        const created = await response.json();
+        results.push({ id: action.id, ok: true, message: `Created subtask ${created.key} under ${action.issueKey}.` });
+      } else if (action.type === 'confluenceDraft') {
+        const response = await requestConfluence(route`/wiki/api/v2/pages`, {
+          method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ spaceId: action.spaceId, status: 'draft', title: action.title,
+            body: { representation: 'storage', value: '<h1>Rollback and mitigation</h1><p>Owner: complete and verify this draft before release.</p><h2>Rollback trigger</h2><p>[Define a measurable trigger]</p><h2>Recovery steps</h2><ol><li>[Add a validated recovery step]</li></ol><h2>Validation</h2><p>[Add post-rollback checks]</p>' } }),
+        });
+        if (!response.ok) throw new Error(`Confluence rejected the draft (HTTP ${response.status}).`);
+        const created = await response.json();
+        results.push({ id: action.id, ok: true, message: `Created rollback draft “${created.title || action.title}”.` });
+      } else throw new Error('Unknown remediation action.');
+    } catch (error) {
+      results.push({ id: action.id, ok: false, message: `Failed: ${error?.message || 'The action could not be completed.'}` });
+    }
+  }
+  return { total: results.length, succeeded: results.filter((item) => item.ok).length,
+    failed: results.filter((item) => !item.ok).length, results };
+}
+
+export async function evaluateReleaseReadiness({
+  requestJira,
+  requestConfluence,
+  route,
+  siteUrl = '',
+  projectKey = '',
+  versionName = '',
+  demoScenario = '',
+}) {
+  const resolvedSiteUrl = await resolveSiteUrl(requestJira, route, siteUrl);
+
+  if (demoScenario) {
+    const demo = buildDemoScenario(demoScenario, resolvedSiteUrl);
+    const report = calculateShipScore(
+      { issues: demo.issues, confluence: demo.confluence, siteUrl: resolvedSiteUrl },
+      { siteUrl: resolvedSiteUrl, now: new Date() }
+    );
+    const evaluation = {
+      mode: 'demo',
+      scenario: demo.scenario,
+      siteUrl: resolvedSiteUrl,
+      projects: [demo.project],
+      selectedProject: demo.project,
+      versions: [demo.version],
+      selectedVersion: demo.version,
+      confluence: demo.confluence,
+      issues: demo.issues,
+      report,
+    };
+    return {
+      ...evaluation,
+      remediationPlan: [],
+    };
+  }
+
+  const jiraData = await fetchJiraReleaseData(requestJira, route, {
+    projectKey,
+    versionName,
+  });
+
+  const confluenceData = await fetchConfluenceReleaseData(requestConfluence, route, {
+    siteUrl: resolvedSiteUrl,
+    projectKey: jiraData.selectedProject?.key,
+    projectName: jiraData.selectedProject?.name,
+    versionName: jiraData.selectedVersion?.name,
+  });
+
+  const report = calculateShipScore(
+    {
+      issues: jiraData.issues,
+      confluence: confluenceData,
+      siteUrl: resolvedSiteUrl,
+    },
+    { siteUrl: resolvedSiteUrl, now: new Date() }
+  );
+
+  const evaluation = {
+    mode: jiraData.issues.length > 0 ? 'live' : 'live-empty',
+    siteUrl: resolvedSiteUrl,
+    projects: jiraData.projects,
+    selectedProject: jiraData.selectedProject,
+    versions: jiraData.versions,
+    selectedVersion: jiraData.selectedVersion,
+    scopeMode: jiraData.scopeMode,
+    issuesHasMore: jiraData.issuesHasMore,
+    confluence: confluenceData,
+    issues: jiraData.issues,
+    report,
+  };
+
+  return {
+    ...evaluation,
+    remediationPlan: [],
+  };
+}
+
+export async function evaluateIssuePanelContext({
+  requestJira,
+  requestConfluence,
+  route,
+  issueKey,
+  siteUrl = '',
+}) {
+  const resolvedSiteUrl = await resolveSiteUrl(requestJira, route, siteUrl);
+  const issueRes = await requestJira(
+    route`/rest/api/3/issue/${issueKey}?fields=summary,status,priority,assignee,updated,description,labels,fixVersions,project`
+  );
+
+  if (!issueRes.ok) {
+    throw new Error(`Unable to fetch Jira issue ${issueKey} (status ${issueRes.status})`);
+  }
+
+  const rawIssue = await issueRes.json();
+  const normalized = normalizeJiraIssue(rawIssue);
+  const issueAssessment = analyzeSingleIssueRisk(normalized, resolvedSiteUrl);
+  const projectKey = rawIssue.fields?.project?.key || '';
+  const versionName = normalized.fixVersions[0]?.name || '';
+
+  const releaseEvaluation = await evaluateReleaseReadiness({
+    requestJira,
+    requestConfluence,
+    route,
+    siteUrl: resolvedSiteUrl,
+    projectKey,
+    versionName,
+  });
+
+  return {
+    issue: issueAssessment,
+    release: releaseEvaluation,
+  };
+}
+
+export async function postGateReportComment({
+  requestJira,
+  route,
+  issueKey,
+  evaluation,
+}) {
+  const { report, selectedProject, selectedVersion } = evaluation;
+  const scopeLabel = [selectedProject?.key, selectedVersion?.name].filter(Boolean).join(' / ') || 'Active Release';
+
+  const lines = [
+    `ShipGuard Release Gate Report (${scopeLabel})`,
+    `Verdict: ${report.verdictLabel} | Ship Confidence Score: ${report.score}/100`,
+    `Scope Progress: ${report.metrics.doneIssues}/${report.metrics.totalIssues} Done | Blockers: ${report.metrics.blockerCount} | High: ${report.metrics.highCount}`,
+  ];
+
+  if (report.deductions.length === 0) {
+    lines.push('All 9 Jira & Confluence release readiness checks passed.');
+  } else {
+    lines.push('Top Score Deductions:');
+    for (const d of report.deductions.slice(0, 5)) {
+      const refs = d.evidence.map((e) => e.label).join(', ');
+      lines.push(`• -${d.pointsDeducted} pts — ${d.title} [${refs}] → ${d.remediation}`);
+    }
+  }
+
+  const res = await requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      body: {
+        type: 'doc',
+        version: 1,
+        content: lines.map((text) => ({
+          type: 'paragraph',
+          content: [{ type: 'text', text }],
+        })),
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Failed to post comment to ${issueKey} (${res.status}): ${errText}`);
+  }
+
+  return {
+    ok: true,
+    issueKey,
+    score: report.score,
+    verdict: report.verdict,
+  };
+}

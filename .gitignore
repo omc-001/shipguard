@@ -1,0 +1,60 @@
+# Dependencies and generated build/test output
+node_modules/
+coverage/
+dist/
+build/
+security-audit-artifacts/
+*.zip
+
+# Forge local configuration
+/.forge/
+
+# Editor and workspace settings can contain local paths or tokens
+.idea/
+.vscode/
+*.code-workspace
+
+# Environment files and local credential stores
+.env*
+.npmrc
+.netrc
+.git-credentials
+.aws/
+.ssh/
+id_rsa*
+id_ed25519*
+credentials.json
+token.json
+*_credentials.json
+service-account*.json
+credentials/
+credentials.*
+secrets/
+secrets.*
+
+# Private keys, certificates, local databases, and exported browser/request data
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.sqlite
+*.sqlite3
+*.db
+*.har
+exports/
+private-data/
+
+# Logs and package-manager debug logs
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Operating-system metadata
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
