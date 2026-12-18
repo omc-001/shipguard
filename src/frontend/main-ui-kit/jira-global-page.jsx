@@ -17,6 +17,7 @@ import ForgeReconciler, {
   Text,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { formatExecutionScoreSummary } from '../../engine/pathToGo.mjs';
 
 const ALL_ISSUES_VALUE = '__ALL__';
 
@@ -46,6 +47,7 @@ const App = () => {
   const [selectedActionIds, setSelectedActionIds] = useState([]);
   const [demoBusy, setDemoBusy] = useState('');
   const [demoOutcome, setDemoOutcome] = useState(null);
+  const [demoReleases, setDemoReleases] = useState([]);
   const [sampleHistory, setSampleHistory] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(false);
 
@@ -153,12 +155,12 @@ const App = () => {
         appearance: result.warnings.length ? 'warning' : 'success',
         title: result.warnings.length ? 'Demo data loaded with notes' : 'Demo data ready',
         details: [
-          `Version: ${result.versionName}`,
           `${createdCount} new issue${createdCount === 1 ? '' : 's'} created; ${reusedCount} existing issue${reusedCount === 1 ? '' : 's'} reused.`,
-          ...(result.confluencePage?.id ? [`Confluence page: ${result.confluencePage.title}`] : []),
+          ...(result.releases || []).map((release) => `${release.key}: ${release.versionName} (${release.issues.length} issue${release.issues.length === 1 ? '' : 's'})`),
           ...result.warnings,
         ],
       });
+      setDemoReleases(result.releases || []);
       setDemoScenario('');
       await loadGate({ projectKey: selectedKey, versionName: result.versionName, demoScenario: '' });
     } catch (err) {
@@ -186,6 +188,7 @@ const App = () => {
         ],
       });
       setSampleHistory(null);
+      setDemoReleases([]);
       await loadGate({ projectKey: selectedKey, versionName: '', demoScenario: '' });
     } catch (err) {
       setDemoOutcome({ appearance: 'error', title: 'Could not remove demo data', details: [err?.message || 'Check project permissions and try again.'] });
@@ -209,12 +212,9 @@ const App = () => {
   const report = data?.report;
   const pathToGo = report?.pathToGo;
   const remediationPlan = data?.remediationPlan || [];
-  const postedFollowUp = executionResult?.summary?.results?.some((result) => result.ok && result.type === 'comment');
-  const unchangedSuccessfulFollowUp = Boolean(
+  const unchangedScore = Boolean(
     executionResult &&
-    executionResult.beforeScore === executionResult.afterScore &&
-    postedFollowUp &&
-    executionResult.summary.failed === 0
+    executionResult.beforeScore === executionResult.afterScore
   );
   const projects = data?.projects || [];
   const versions = data?.versions || [];
@@ -244,11 +244,14 @@ const App = () => {
 
   const hasNoProjects = !loading && !demoScenario && data && projects.length === 0;
   const hasNoVersions = !loading && !demoScenario && data?.selectedProject && versions.length === 0;
+  const hasNoUnreleasedVersions = !loading && !demoScenario && data?.selectedProject && versions.length > 0 && !versions.some((item) => !item.released);
   const isZeroIssues =
     !loading &&
     !demoScenario &&
     data?.selectedProject &&
     (data?.mode === 'live-empty' || (Array.isArray(data?.issues) && data.issues.length === 0));
+  const isDemoReleaseSelected = String(data?.selectedVersion?.name || '').startsWith('ShipGuard Demo — ');
+  const isFirstRun = (hasNoVersions || hasNoUnreleasedVersions || isZeroIssues) && !isDemoReleaseSelected;
 
   return (
     <Box padding="space.300">
@@ -265,7 +268,7 @@ const App = () => {
           </Button>
         </Inline>
 
-        <Inline space="space.150" alignBlock="center">
+        <Stack space="space.050">
           <Text><Strong>Data Source:</Strong></Text>
           <ButtonGroup>
             <Button
@@ -293,7 +296,7 @@ const App = () => {
               Demo preset: GO
             </Button>
           </ButtonGroup>
-        </Inline>
+        </Stack>
 
         {!demoScenario && projects.length > 0 && (
           <Inline space="space.300" alignBlock="end" shouldWrap>
@@ -342,19 +345,31 @@ const App = () => {
         )}
 
         {!demoScenario && data?.selectedProject && (
-          <SectionMessage appearance="information" title="Demo tools">
+          <SectionMessage appearance="information" title={isFirstRun ? 'Get release-ready in 3 steps' : 'Demo tools'}>
             <Stack space="space.150">
               <Text>
                 Load sample Jira issues and a release version into {data.selectedProject.key}. ShipGuard marks the records it creates so you can remove them later. Confluence sample content is added when the product and your permissions are available.
               </Text>
+              {isFirstRun && (
+                <Stack space="space.050">
+                  <Text><Strong>1. Load demo data</Strong></Text>
+                  <Text>2. Review the score and evidence</Text>
+                  <Text>3. Approve Path to GO fixes</Text>
+                  <Button appearance="primary" onClick={handleLoadDemoData} isDisabled={loading || Boolean(demoBusy)}>
+                    {demoBusy === 'load' ? 'Loading demo data...' : 'Load demo data'}
+                  </Button>
+                </Stack>
+              )}
               <Inline space="space.100" shouldWrap>
-                <Button
-                  appearance="primary"
-                  onClick={handleLoadDemoData}
-                  isDisabled={loading || Boolean(demoBusy)}
-                >
-                  {demoBusy === 'load' ? 'Loading demo data...' : 'Load demo data'}
-                </Button>
+                {!isFirstRun && (
+                  <Button
+                    appearance="primary"
+                    onClick={handleLoadDemoData}
+                    isDisabled={loading || Boolean(demoBusy)}
+                  >
+                    {demoBusy === 'load' ? 'Loading demo data...' : 'Load demo data'}
+                  </Button>
+                )}
                 <Button
                   appearance="subtle"
                   onClick={handleRemoveDemoData}
@@ -370,6 +385,19 @@ const App = () => {
                   {historyLoading ? 'Loading sample history...' : sampleHistory ? 'Refresh sample history' : 'Load sample release history'}
                 </Button>
               </Inline>
+              {demoReleases.length > 0 && (
+                <Stack space="space.050">
+                  <Text><Strong>Compare the three demo releases:</Strong></Text>
+                  <ButtonGroup>
+                    {demoReleases.map((release) => (
+                      <Button key={release.key} appearance="subtle" isDisabled={loading}
+                        onClick={() => loadGate({ projectKey: data.selectedProject.key, versionName: release.versionName, demoScenario: '' })}>
+                        {release.key === 'almost-ready' ? 'Almost Ready' : release.key === 'blocked' ? 'Blocked' : 'Ready to Go'}
+                      </Button>
+                    ))}
+                  </ButtonGroup>
+                </Stack>
+              )}
               {demoOutcome && (
                 <SectionMessage appearance={demoOutcome.appearance} title={demoOutcome.title}>
                   <Stack space="space.050">
@@ -492,7 +520,7 @@ const App = () => {
                     <Strong>Issues Done:</Strong> {report.metrics.doneIssues}/{report.metrics.totalIssues}
                   </Text>
                   <Text>
-                    <Strong>Blockers:</Strong> {report.metrics.blockerCount}
+                    <Strong>Blocker-priority issues:</Strong> {report.metrics.blockerCount}
                   </Text>
                   <Text>
                     <Strong>High Priority:</Strong> {report.metrics.highCount}
@@ -500,14 +528,14 @@ const App = () => {
                 </Inline>
 
                 <Inline space="space.200" alignBlock="center">
-                  <Lozenge appearance={report.metrics.hasReleaseNotes ? 'success' : 'removed'}>
-                    {report.metrics.hasReleaseNotes ? 'Release Notes: OK' : 'Release Notes: Missing'}
+                  <Lozenge appearance={!report.metrics.confluenceVerified ? 'inprogress' : report.metrics.hasReleaseNotes ? 'success' : 'removed'}>
+                    {!report.metrics.confluenceVerified ? 'Release Notes: Could not verify' : report.metrics.hasReleaseNotes ? 'Release Notes: OK' : 'Release Notes: Missing'}
                   </Lozenge>
-                  <Lozenge appearance={report.metrics.hasRollbackPlan ? 'success' : 'removed'}>
-                    {report.metrics.hasRollbackPlan ? 'Rollback Plan: OK' : 'Rollback Plan: Missing'}
+                  <Lozenge appearance={!report.metrics.confluenceVerified ? 'inprogress' : report.metrics.hasRollbackPlan ? 'success' : 'removed'}>
+                    {!report.metrics.confluenceVerified ? 'Rollback Plan: Could not verify' : report.metrics.hasRollbackPlan ? 'Rollback Plan: OK' : 'Rollback Plan: Missing'}
                   </Lozenge>
-                  <Lozenge appearance={report.metrics.hasQaSignoff ? 'success' : 'removed'}>
-                    {report.metrics.hasQaSignoff ? 'QA Sign-off: OK' : 'QA Sign-off: Pending'}
+                  <Lozenge appearance={!report.metrics.confluenceVerified ? 'inprogress' : report.metrics.hasQaSignoff ? 'success' : 'removed'}>
+                    {!report.metrics.confluenceVerified ? 'QA Sign-off: Could not verify' : report.metrics.hasQaSignoff ? 'QA Sign-off: OK' : 'QA Sign-off: Pending'}
                   </Lozenge>
                   {!demoScenario && data.issues?.length > 0 && (
                     <Button
@@ -540,7 +568,7 @@ const App = () => {
                     appearance={pathToGo.teamReachable ? 'information' : 'warning'}
                     title={
                       pathToGo.teamReachable
-                        ? `ShipGuard can add +${pathToGo.shipGuardPoints} now. Your team can add +${pathToGo.teamPoints} more to reach ${pathToGo.teamScore} (GO).`
+                        ? `ShipGuard can add +${pathToGo.shipGuardPoints} now; your team can add +${pathToGo.teamPoints} more to reach ${pathToGo.teamScore} (GO).`
                         : `GO is not reachable even after the listed team fixes — best possible score: ${pathToGo.teamScore}/100`
                     }
                   >
@@ -594,7 +622,7 @@ const App = () => {
                                 <Checkbox
                                   label={`${act.label}${act.scoreChanging ? ` (+${act.pointsRecovered} score points if successful)` : ' (no immediate score change)'}`}
                                   isChecked={selectedActionIds.includes(act.id)}
-                                  isDisabled={executingPlan || !data?.planId}
+                                  isDisabled={executingPlan || !data?.planId || act.disabled === true}
                                   onChange={(event) => {
                                     const checked = Boolean(event?.target?.checked);
                                     setSelectedActionIds((current) => checked
@@ -654,15 +682,12 @@ const App = () => {
 
                 {executionResult?.summary && (
                   <SectionMessage
-                    appearance={executionResult.summary.failed === 0 ? 'success' : 'warning'}
-                    title={unchangedSuccessfulFollowUp
-                      ? 'Follow-up posted — score unchanged'
+                    appearance={unchangedScore ? 'information' : executionResult.summary.failed === 0 ? 'success' : 'warning'}
+                    title={unchangedScore
+                      ? formatExecutionScoreSummary(executionResult.beforeScore, executionResult.afterScore, pathToGo.targetScore)
                       : `Actions complete: ${executionResult.summary.succeeded}/${executionResult.summary.total} succeeded (Score: ${executionResult.beforeScore} → ${executionResult.afterScore}/100)`}
                   >
                     <Stack space="space.075">
-                      {unchangedSuccessfulFollowUp && (
-                        <Text>The score changes after the issue is updated to meet the check and you re-evaluate the gate.</Text>
-                      )}
                       {executionResult.summary.results.map((r) => (
                         <Text key={r.id}>
                           {r.ok ? '✓' : '✗'} {r.message}
@@ -726,6 +751,12 @@ const App = () => {
                   </Box>
                 ))}
               </Stack>
+            )}
+
+            {report.unverifiedChecks?.length > 0 && (
+              <SectionMessage appearance="information" title="Confluence checks could not be verified">
+                <Text>These checks were not included in the score because Confluence is unavailable or verification failed.</Text>
+              </SectionMessage>
             )}
 
             <Heading as="h2">Passed Readiness Checks ({report.passedChecks.length})</Heading>

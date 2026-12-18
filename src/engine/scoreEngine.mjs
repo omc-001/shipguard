@@ -67,6 +67,7 @@ export function calculateShipScore(input = {}, options = {}) {
 
   const deductions = [];
   const passedChecks = [];
+  const unverifiedChecks = [];
   const doneIssues = [];
   const openIssues = [];
   const unresolvedBlockers = [];
@@ -197,7 +198,12 @@ export function calculateShipScore(input = {}, options = {}) {
     },
   ];
 
+  const confluenceVerified = confluence.available === true && confluence.verified === true;
   for (const item of documentationRules) {
+    if (!confluenceVerified) {
+      unverifiedChecks.push({ ruleId: item.ruleId, label: `${item.title.replace(/^Missing /, '')} — could not verify` });
+      continue;
+    }
     if (item.present) {
       passedChecks.push({ ruleId: item.ruleId, label: item.title.replace(/^Missing /, '').replace(' linked', '') });
       continue;
@@ -226,6 +232,7 @@ export function calculateShipScore(input = {}, options = {}) {
     totalDeductions,
     deductions,
     passedChecks,
+    unverifiedChecks,
     pathToGo,
     metrics: {
       totalIssues: issues.length,
@@ -239,6 +246,7 @@ export function calculateShipScore(input = {}, options = {}) {
       hasReleaseNotes: Boolean(confluence.hasReleaseNotes),
       hasRollbackPlan: Boolean(confluence.hasRollbackPlan),
       hasQaSignoff: Boolean(confluence.hasQaSignoff),
+      confluenceVerified,
     },
     evaluatedAt: new Date(nowMs).toISOString(),
   };

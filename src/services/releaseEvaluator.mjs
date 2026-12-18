@@ -62,6 +62,8 @@ export function buildDemoScenario(scenario = 'caution', siteUrl = '') {
         },
       ],
       confluence: {
+        available: true,
+        verified: true,
         found: true,
         hasReleaseNotes: true,
         hasRollbackPlan: false,
@@ -108,6 +110,8 @@ export function buildDemoScenario(scenario = 'caution', siteUrl = '') {
         },
       ],
       confluence: {
+        available: true,
+        verified: true,
         found: true,
         hasReleaseNotes: true,
         hasRollbackPlan: true,
@@ -153,6 +157,8 @@ export function buildDemoScenario(scenario = 'caution', siteUrl = '') {
       },
     ],
     confluence: {
+      available: true,
+      verified: true,
       found: true,
       hasReleaseNotes: true,
       hasRollbackPlan: false,
@@ -207,12 +213,24 @@ export function buildPathToGoActions(evaluation) {
     commentLines: ['ShipGuard request: please add testable Acceptance Criteria (Given/When/Then or verification steps) to this issue.'],
   });
 
-  if (!evaluation.confluence?.hasRollbackPlan && evaluation.confluence?.spaceId) actions.push({
-    id: 'rollback-draft', type: 'confluenceDraft', spaceId: evaluation.confluence.spaceId,
-    title: `[Draft] ${versionName} Rollback Plan`,
-    label: 'Create a rollback plan draft in Confluence',
-    detail: 'Creates an editable draft. It does not count as a verified rollback plan or recover score.',
-  });
+  if (!evaluation.confluence?.hasRollbackPlan) {
+    if (evaluation.confluence?.available !== false && evaluation.confluence?.spaceId) {
+      actions.push({
+        id: 'rollback-draft', type: 'confluenceDraft', spaceId: evaluation.confluence.spaceId,
+        title: `[Draft] ${versionName} Rollback Plan`,
+        label: 'Create a rollback plan draft in Confluence',
+        detail: 'Creates an editable draft. It does not count as a verified rollback plan or recover score.',
+      });
+    } else {
+      actions.push({
+        id: 'rollback-draft-unavailable', type: 'unavailable', disabled: true,
+        label: 'Create a rollback plan draft in Confluence',
+        detail: evaluation.confluence?.available === false
+          ? 'Confluence is unavailable for this site or your account; no draft can be created.'
+          : 'No Confluence space is available for this release; link a release page in a space to enable draft creation.',
+      });
+    }
+  }
   return actions;
 }
 
@@ -232,9 +250,9 @@ export async function executeApprovedPathToGoActions({ requestJira, requestConfl
             });
             results.push({ id: `${action.id}-${issueKey}`, ok: response.ok,
               message: response.ok ? `Assigned ${issueKey} to you.` : `Failed: Jira rejected assignment for ${issueKey} (HTTP ${response.status}).` });
-          } catch (error) {
+          } catch {
             results.push({ id: `${action.id}-${issueKey}`, ok: false,
-              message: `Failed: ${error?.message || `Could not assign ${issueKey}.`}` });
+              message: `Failed: Could not assign ${issueKey}.` });
           }
         }
       } else if (action.type === 'comment') {
@@ -274,8 +292,8 @@ export async function executeApprovedPathToGoActions({ requestJira, requestConfl
         const created = await response.json();
         results.push({ id: action.id, ok: true, message: `Created rollback draft “${created.title || action.title}”.` });
       } else throw new Error('Unknown remediation action.');
-    } catch (error) {
-      results.push({ id: action.id, ok: false, message: `Failed: ${error?.message || 'The action could not be completed.'}` });
+    } catch {
+      results.push({ id: action.id, ok: false, message: `Failed: Could not complete ${action.label || 'the approved action'}.` });
     }
   }
   return { total: results.length, succeeded: results.filter((item) => item.ok).length,

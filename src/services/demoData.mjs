@@ -5,26 +5,35 @@
 export const DEMO_LABEL = 'shipguard-demo';
 export const DEMO_MARKER = 'SHIPGUARD_DEMO_MANAGED_DATA';
 export const DEMO_ISSUE_PREFIX = '[ShipGuard Demo]';
-export const DEMO_VERSION_NAME = 'ShipGuard Demo Release';
+export const DEMO_VERSION_NAME = 'ShipGuard Demo — Almost Ready';
+export const DEMO_RELEASES = Object.freeze([
+  Object.freeze({
+    key: 'almost-ready',
+    versionName: DEMO_VERSION_NAME,
+    issues: Object.freeze([
+      Object.freeze({ suffix: 'Almost Ready — assign alert review', priority: 'Medium', description: 'Acceptance Criteria: Given the release alert thresholds, when they are reviewed, then the on-call handoff is confirmed.' }),
+      Object.freeze({ suffix: 'Almost Ready — assign rollback reviewer', priority: 'Medium', description: 'Acceptance Criteria: Given a rollback trigger, when it is reviewed, then the recovery owner is identified.' }),
+      Object.freeze({ suffix: 'Almost Ready — assign smoke-test owner', priority: 'Medium', description: 'Acceptance Criteria: Given the release smoke tests, when they are run, then the results are recorded.' }),
+    ]),
+    includeRollbackPlan: true,
+  }),
+  Object.freeze({
+    key: 'blocked',
+    versionName: 'ShipGuard Demo — Blocked',
+    issues: Object.freeze([
+      Object.freeze({ suffix: 'Blocked — resolve payment retry blocker', priority: 'Blocker', description: 'Investigate duplicate-charge risk on payment retries and record the verified fix.' }),
+      Object.freeze({ suffix: 'Blocked — verify session recovery', priority: 'High', description: 'Acceptance Criteria: Given an expired session, when a valid refresh token is used, then the session recovers once.' }),
+    ]),
+    includeRollbackPlan: true,
+  }),
+  Object.freeze({
+    key: 'ready-to-go',
+    versionName: 'ShipGuard Demo — Ready to Go',
+    issues: Object.freeze([]),
+    includeRollbackPlan: true,
+  }),
+]);
 export const DEMO_PAGE_TITLE = 'ShipGuard Demo Release Plan';
-
-const ISSUE_SEEDS = [
-  {
-    preferredIssueType: 'Bug',
-    suffix: 'Payment retry recovery',
-    description: 'Verify that a failed payment can be safely retried without creating a duplicate charge.',
-  },
-  {
-    preferredIssueType: 'Task',
-    suffix: 'Session recovery checks',
-    description: 'Acceptance Criteria: Given an expired session, when a valid refresh token is used, then the session recovers once.',
-  },
-  {
-    preferredIssueType: 'Story',
-    suffix: 'Release rollback verification',
-    description: 'Check that the release owner can follow the rollback steps documented for this version.',
-  },
-];
 
 function jsonHeaders() {
   return {
@@ -88,7 +97,8 @@ export function isManagedDemoIssue(issue = {}) {
 }
 
 export function isManagedDemoVersion(version = {}) {
-  return version.name === DEMO_VERSION_NAME && String(version.description || '').includes(DEMO_MARKER);
+  return DEMO_RELEASES.some((release) => version.name === release.versionName) &&
+    String(version.description || '').includes(DEMO_MARKER);
 }
 
 export function isManagedDemoPage(page = {}) {
@@ -109,15 +119,15 @@ async function getProject(requestJira, route, projectKey) {
   return project;
 }
 
-async function getDemoVersion(requestJira, route, projectKey, projectId, createIfMissing) {
+async function getDemoVersion(requestJira, route, projectKey, projectId, createIfMissing, versionName = DEMO_VERSION_NAME) {
   const response = await requestJira(route`/rest/api/3/project/${projectKey}/versions`);
   if (!response.ok) throw new Error(safeError('read Jira release versions', response));
   const versions = await parseJson(response);
-  const sameName = (Array.isArray(versions) ? versions : []).find((version) => version.name === DEMO_VERSION_NAME);
+  const sameName = (Array.isArray(versions) ? versions : []).find((version) => version.name === versionName);
 
   if (sameName) {
     if (!isManagedDemoVersion(sameName)) {
-      throw new Error(`A version named "${DEMO_VERSION_NAME}" already exists and was not created by ShipGuard. Rename it before loading demo data.`);
+      throw new Error(`A version named "${versionName}" already exists and was not created by ShipGuard. Rename it before loading demo data.`);
     }
     return sameName;
   }
@@ -127,13 +137,20 @@ async function getDemoVersion(requestJira, route, projectKey, projectId, createI
     method: 'POST',
     headers: jsonHeaders(),
     body: JSON.stringify({
-      name: DEMO_VERSION_NAME,
+      name: versionName,
       projectId: Number(projectId),
       description: `${DEMO_MARKER}: ShipGuard sample release version. Safe to remove with ShipGuard's Remove demo data action.`,
     }),
   });
   if (!createResponse.ok) throw new Error(safeError('create the demo release version', createResponse));
   return parseJson(createResponse);
+}
+
+async function getDemoPriorities(requestJira, route) {
+  const response = await requestJira(route`/rest/api/3/priority`);
+  if (!response.ok) throw new Error(safeError('read Jira priorities for the demo releases', response));
+  const priorities = await parseJson(response);
+  return Array.isArray(priorities) ? priorities : [];
 }
 
 async function searchJiraIssues(requestJira, route, jql) {
@@ -177,7 +194,7 @@ function adfDescription(text) {
   };
 }
 
-async function createOrReuseDemoIssues({ requestJira, route, project, version }) {
+async function createOrReuseDemoIssues({ requestJira, route, project, version, release, priorities }) {
   const matches = await searchJiraIssues(
     requestJira,
     route,
@@ -192,10 +209,8 @@ async function createOrReuseDemoIssues({ requestJira, route, project, version })
   }
 
   const results = [];
-  for (const seed of ISSUE_SEEDS) {
-    const issueType = types.find((type) =>
-      !type.subtask && String(type.name || '').toLowerCase() === seed.preferredIssueType.toLowerCase()
-    ) || fallbackIssueType;
+  for (const seed of release.issues) {
+    const issueType = fallbackIssueType;
     const summary = `${DEMO_ISSUE_PREFIX} ${seed.suffix}`;
     const existing = managed.find((issue) => issue.fields?.summary === summary);
     if (existing) {
@@ -212,10 +227,19 @@ async function createOrReuseDemoIssues({ requestJira, route, project, version })
       continue;
     }
 
+    const desiredPriority = String(seed.priority || '').toLowerCase();
+    const priority = priorities.find((item) => String(item.name || '').toLowerCase() === desiredPriority) ||
+      (desiredPriority === 'blocker' && priorities.find((item) => String(item.name || '').toLowerCase() === 'highest')) ||
+      (desiredPriority === 'high' && priorities.find((item) => String(item.name || '').toLowerCase() === 'highest')) ||
+      (desiredPriority === 'medium' && priorities.find((item) => !['blocker', 'highest', 'high', 'critical'].includes(String(item.name || '').toLowerCase())));
+    if (desiredPriority && !priority?.id) {
+      throw new Error(`Jira does not expose a compatible priority for the ${release.key} demo issue.`);
+    }
     const fields = {
       project: { id: String(project.id) },
       issuetype: { id: String(issueType.id) },
       summary,
+      ...(priority?.id ? { priority: { id: String(priority.id) } } : {}),
       description: adfDescription(seed.description),
       labels: [DEMO_LABEL],
       fixVersions: [{ id: String(version.id) }],
@@ -244,8 +268,8 @@ async function findDemoPage(requestConfluence, route, spaceId, pageTitle) {
   return (Array.isArray(content.results) ? content.results : []).find((page) => page.title === pageTitle) || null;
 }
 
-async function createOrReuseDemoPage(requestConfluence, route, projectKey, versionName) {
-  const pageTitle = `${DEMO_PAGE_TITLE} — ${projectKey}`;
+async function createOrReuseDemoPage(requestConfluence, route, projectKey, versionName, release) {
+  const pageTitle = `${DEMO_PAGE_TITLE} — ${release.key} — ${projectKey}`;
   const spacesResponse = await requestConfluence(route`/wiki/api/v2/spaces?limit=100`);
   if (!spacesResponse.ok) throw new Error(safeError('find an accessible Confluence space', spacesResponse));
   const spacesData = await parseJson(spacesResponse);
@@ -266,8 +290,10 @@ async function createOrReuseDemoPage(requestConfluence, route, projectKey, versi
   const body = [
     `<p>${DEMO_MARKER}</p>`,
     `<h2>Release Notes</h2><p>Sample readiness notes for ${versionName} in ${projectKey}.</p>`,
-    '<h2>Rollback Plan</h2><p>If the release causes elevated errors, pause rollout, restore the previous deployment, and verify the recovery checks.</p>',
     '<h2>QA Sign-off</h2><p>Smoke tests and retry-path checks are recorded as complete for this sample.</p>',
+    ...(release.includeRollbackPlan
+      ? ['<h2>Rollback Plan</h2><p>If the release causes elevated errors, pause rollout, restore the previous deployment, and verify the recovery checks.</p>']
+      : []),
   ].join('');
   const createResponse = await requestConfluence(route`/wiki/api/v2/pages?root-level=true`, {
     method: 'POST',
@@ -286,25 +312,32 @@ async function createOrReuseDemoPage(requestConfluence, route, projectKey, versi
 
 export async function loadDemoData({ requestJira, requestConfluence, route, projectKey }) {
   const project = await getProject(requestJira, route, projectKey);
-  const version = await getDemoVersion(requestJira, route, project.key, project.id, true);
-  if (!version?.id) throw new Error('Jira did not return the ShipGuard demo version ID.');
+  const priorities = await getDemoPriorities(requestJira, route);
+  const releases = [];
+  const warnings = [];
+  for (const release of DEMO_RELEASES) {
+    const version = await getDemoVersion(requestJira, route, project.key, project.id, true, release.versionName);
+    if (!version?.id) throw new Error('Jira did not return a ShipGuard demo version ID.');
 
-  const issues = await createOrReuseDemoIssues({ requestJira, route, project, version });
-  const warnings = issues.filter((item) => item.error).map((item) => item.error);
-  let confluencePage = null;
-  try {
-    confluencePage = await createOrReuseDemoPage(requestConfluence, route, project.key, version.name);
-    if (confluencePage.warning) warnings.push(confluencePage.warning);
-  } catch (error) {
-    warnings.push(error?.message || 'The Confluence demo page could not be created. Jira demo data was loaded.');
+    const issues = await createOrReuseDemoIssues({ requestJira, route, project, version, release, priorities });
+    warnings.push(...issues.filter((item) => item.error).map((item) => item.error));
+    let confluencePage = null;
+    try {
+      confluencePage = await createOrReuseDemoPage(requestConfluence, route, project.key, version.name, release);
+      if (confluencePage.warning) warnings.push(confluencePage.warning);
+    } catch (error) {
+      warnings.push(error?.message || 'A Confluence demo page could not be created. Jira demo data was loaded.');
+    }
+    releases.push({ key: release.key, versionName: version.name, issues, confluencePage });
   }
 
   return {
     ok: warnings.length === 0,
     projectKey: project.key,
-    versionName: version.name,
-    issues,
-    confluencePage,
+    versionName: releases[0]?.versionName || DEMO_VERSION_NAME,
+    issues: releases.flatMap((release) => release.issues),
+    releases,
+    confluencePage: releases[0]?.confluencePage || null,
     warnings,
   };
 }
@@ -329,46 +362,53 @@ async function removeDemoIssues(requestJira, route, projectKey) {
 }
 
 async function removeDemoVersion(requestJira, route, projectKey, projectId) {
-  const version = await getDemoVersion(requestJira, route, projectKey, projectId, false);
-  if (!version?.id) return { removed: false, warning: 'No ShipGuard demo version was found.' };
-
-  const remaining = await searchJiraIssues(
-    requestJira,
-    route,
-    `project = "${escapeJql(projectKey)}" AND fixVersion = "${escapeJql(version.name)}"`
-  );
-  if (remaining.length) {
-    return { removed: false, warning: 'The demo version still has issues attached, so ShipGuard left it in place to protect those issues.' };
+  const removedNames = [];
+  const warnings = [];
+  for (const release of DEMO_RELEASES) {
+    const version = await getDemoVersion(requestJira, route, projectKey, projectId, false, release.versionName);
+    if (!version?.id) continue;
+    const remaining = await searchJiraIssues(
+      requestJira,
+      route,
+      `project = "${escapeJql(projectKey)}" AND fixVersion = "${escapeJql(version.name)}"`
+    );
+    if (remaining.length) {
+      warnings.push(`The ${release.key} demo version still has issues attached, so ShipGuard left it in place.`);
+      continue;
+    }
+    const response = await requestJira(route`/rest/api/3/version/${version.id}/removeAndSwap`, {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify({}),
+    });
+    if (!response.ok) warnings.push(safeError(`remove the ${release.key} demo release version`, response));
+    else removedNames.push(version.name);
   }
-
-  const response = await requestJira(route`/rest/api/3/version/${version.id}/removeAndSwap`, {
-    method: 'POST',
-    headers: jsonHeaders(),
-    body: JSON.stringify({}),
-  });
-  if (!response.ok) return { removed: false, warning: safeError('remove the demo release version', response) };
-  return { removed: true, name: version.name };
+  return { removed: removedNames.length > 0 && warnings.length === 0, names: removedNames, warnings };
 }
 
 async function removeDemoPage(requestConfluence, route, projectKey) {
-  const pageTitle = `${DEMO_PAGE_TITLE} — ${projectKey}`;
   const spacesResponse = await requestConfluence(route`/wiki/api/v2/spaces?limit=100`);
   if (!spacesResponse.ok) throw new Error(safeError('find the Confluence demo page', spacesResponse));
   const spacesData = await parseJson(spacesResponse);
   const spaces = Array.isArray(spacesData.results) ? spacesData.results : [];
-  let managedPage = null;
-  for (const space of spaces) {
-    const page = await findDemoPage(requestConfluence, route, space.id, pageTitle);
-    if (page && isManagedDemoPage(page)) {
-      managedPage = page;
-      break;
+  const removedTitles = [];
+  for (const release of DEMO_RELEASES) {
+    const pageTitle = `${DEMO_PAGE_TITLE} — ${release.key} — ${projectKey}`;
+    let managedPage = null;
+    for (const space of spaces) {
+      const page = await findDemoPage(requestConfluence, route, space.id, pageTitle);
+      if (page && isManagedDemoPage(page)) {
+        managedPage = page;
+        break;
+      }
     }
+    if (!managedPage) continue;
+    const response = await requestConfluence(route`/wiki/api/v2/pages/${managedPage.id}`, { method: 'DELETE' });
+    if (!response.ok) throw new Error(safeError('remove the Confluence demo page', response));
+    removedTitles.push(managedPage.title);
   }
-  if (!managedPage) return { removed: false, warning: 'No ShipGuard-managed Confluence demo page was found.' };
-
-  const response = await requestConfluence(route`/wiki/api/v2/pages/${managedPage.id}`, { method: 'DELETE' });
-  if (!response.ok) throw new Error(safeError('remove the Confluence demo page', response));
-  return { removed: true, title: managedPage.title };
+  return removedTitles.length
+    ? { removed: true, titles: removedTitles }
+    : { removed: false, warning: 'No ShipGuard-managed Confluence demo page was found.' };
 }
 
 export async function removeDemoData({ requestJira, requestConfluence, route, projectKey }) {
@@ -380,7 +420,7 @@ export async function removeDemoData({ requestJira, requestConfluence, route, pr
     issues = await removeDemoIssues(requestJira, route, project.key);
     warnings.push(...issues.filter((item) => item.warning).map((item) => item.warning));
     version = await removeDemoVersion(requestJira, route, project.key, project.id);
-    if (version.warning && version.warning !== 'No ShipGuard demo version was found.') warnings.push(version.warning);
+    warnings.push(...version.warnings);
   } catch (error) {
     warnings.push(error?.message || 'Some Jira demo data could not be removed.');
   }

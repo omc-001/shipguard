@@ -18,6 +18,12 @@ function comparePlans(left, right) {
   return left.map((item) => item.ruleId).join('|').localeCompare(right.map((item) => item.ruleId).join('|'));
 }
 
+/** Keeps score-neutral execution results clear without implying a successful score recovery. */
+export function formatExecutionScoreSummary(beforeScore, afterScore, targetScore = SCORE_CONFIG.verdictThresholds.go) {
+  if (beforeScore !== afterScore) return null;
+  return `Actions completed — score unchanged (${afterScore}/100)${afterScore < targetScore ? '; team fixes still required' : ''}`;
+}
+
 /** Exhaustively finds the smallest subset of genuinely score-changing fixes. */
 export function calculatePathToGo(deductions = [], totalDeductions = 0, targetScore = SCORE_CONFIG.verdictThresholds.go) {
   const maxScore = SCORE_CONFIG.maxScore;

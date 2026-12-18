@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateShipScore, getVerdict } from '../src/engine/scoreEngine.mjs';
-import { calculatePathToGo } from '../src/engine/pathToGo.mjs';
+import { calculatePathToGo, formatExecutionScoreSummary } from '../src/engine/pathToGo.mjs';
 import { SCORE_CONFIG } from '../src/engine/scoreConfig.mjs';
 
 const NOW = '2026-12-16T12:00:00.000Z';
@@ -21,6 +21,7 @@ function makeCleanRelease() {
       },
     ],
     confluence: {
+      available: true, verified: true,
       hasReleaseNotes: true, hasRollbackPlan: true, hasQaSignoff: true,
       pageTitle: 'Release v1.0 Readiness', pageUrl: `${BASE_URL}/wiki/spaces/SG/pages/101`,
     },
@@ -113,7 +114,7 @@ describe('ShipGuard Score Engine', () => {
 
   it('deducts configured amounts for each missing release document check', () => {
     const data = makeCleanRelease();
-    data.confluence = { pageTitle: 'Release Plan', pageUrl: `${BASE_URL}/wiki/pages/202` };
+    data.confluence = { available: true, verified: true, pageTitle: 'Release Plan', pageUrl: `${BASE_URL}/wiki/pages/202` };
     const result = calculateShipScore(data, { now: NOW });
     const points = Object.fromEntries(result.deductions.map((item) => [item.ruleId, item.pointsDeducted]));
     assert.equal(points.MISSING_RELEASE_NOTES, SCORE_CONFIG.rules.MISSING_RELEASE_NOTES.points);
@@ -127,7 +128,7 @@ describe('ShipGuard Score Engine', () => {
       issue(700, { priority: 'Blocker', status: 'In Progress', assignee: null, hasAcceptanceCriteria: false,
         updatedAt: '2026-12-13T10:00:00.000Z' }),
     ];
-    data.confluence = {};
+    data.confluence = { available: true, verified: true };
     const result = calculateShipScore(data, { now: NOW });
     assert.equal(result.deductions.length, 7);
     for (const item of result.deductions) {
@@ -142,11 +143,21 @@ describe('ShipGuard Score Engine', () => {
   it('marks only the assignment deduction as directly score-changing', () => {
     const result = calculateShipScore({
       issues: [issue(709, { assignee: null, status: 'In Progress', updatedAt: '2026-12-13T10:00:00.000Z' })],
-      confluence: {},
+      confluence: { available: true, verified: true },
     }, { now: NOW });
     assert.equal(result.deductions.find((item) => item.ruleId === 'UNASSIGNED_ISSUE').actionable, true);
     assert.equal(result.deductions.find((item) => item.ruleId === 'STALE_IN_PROGRESS').actionable, false);
     assert.equal(result.deductions.find((item) => item.ruleId === 'MISSING_ROLLBACK_PLAN').actionable, false);
+  });
+
+  it('does not deduct unavailable Confluence checks and marks each as unverified', () => {
+    const result = calculateShipScore({ issues: [], confluence: { available: false, verified: false } }, { now: NOW });
+    assert.equal(result.score, 100);
+    assert.equal(result.metrics.confluenceVerified, false);
+    assert.deepEqual(result.unverifiedChecks.map((check) => check.ruleId), [
+      'MISSING_RELEASE_NOTES', 'MISSING_ROLLBACK_PLAN', 'MISSING_QA_SIGNOFF',
+    ]);
+    assert.equal(result.deductions.some((item) => item.category === 'confluence' || item.category === 'governance'), false);
   });
 
   it('predicts the score after the team resolves all High-priority issues', () => {
@@ -190,6 +201,28 @@ describe('ShipGuard Score Engine', () => {
     assert.equal(path.projectedScore, 70);
     assert.deepEqual(path.steps.map((step) => step.ruleId), ['FIXABLE']);
     assert.equal(path.teamReachable, false);
+  });
+
+  it('shows cannot-reach-GO only when all human fixes still leave the score below 80', () => {
+    const deductions = [
+      { ruleId: 'AUTO', pointsDeducted: 5, actionable: true },
+      { ruleId: 'HUMAN', pointsDeducted: 15, actionable: false },
+    ];
+    const reachesBoundary = calculatePathToGo(deductions, 25);
+    assert.equal(reachesBoundary.teamScore, 95);
+    assert.equal(reachesBoundary.teamReachable, true);
+
+    const belowBoundary = calculatePathToGo([
+      { ruleId: 'HUMAN', pointsDeducted: 15, actionable: false },
+    ], 36);
+    assert.equal(belowBoundary.teamScore, 79);
+    assert.equal(belowBoundary.teamReachable, false);
+  });
+
+  it('uses neutral copy when approved actions leave the score unchanged', () => {
+    assert.equal(formatExecutionScoreSummary(54, 54), 'Actions completed — score unchanged (54/100); team fixes still required');
+    assert.equal(formatExecutionScoreSummary(80, 80), 'Actions completed — score unchanged (80/100)');
+    assert.equal(formatExecutionScoreSummary(54, 59), null);
   });
 
   it('breaks equal-size plan ties by lower effort, then by higher points recovered', () => {

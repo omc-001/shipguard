@@ -5,7 +5,7 @@ import {
   detectAcceptanceCriteria,
   analyzeSingleIssueRisk,
 } from '../src/services/jiraService.mjs';
-import { analyzeConfluencePage } from '../src/services/confluenceService.mjs';
+import { analyzeConfluencePage, fetchConfluenceReleaseData } from '../src/services/confluenceService.mjs';
 import { buildDemoScenario, buildPathToGoActions, executeApprovedPathToGoActions } from '../src/services/releaseEvaluator.mjs';
 import { calculateShipScore } from '../src/engine/scoreEngine.mjs';
 import { SCORE_CONFIG } from '../src/engine/scoreConfig.mjs';
@@ -47,6 +47,30 @@ describe('Jira & Confluence Release Services', () => {
     assert.equal(summary.succeeded, 1);
     assert.equal(calls.length, 1);
     assert.match(calls[0].path, /CLSD-1\/comment/);
+  });
+
+  it('offers a rollback draft only when Confluence is available and explains when it is not', () => {
+    const base = { issues: [], selectedProject: { key: 'CLSD' }, selectedVersion: { name: 'Release 9' },
+      report: { deductions: [] } };
+    const available = buildPathToGoActions({ ...base, confluence: { available: true, spaceId: '42', hasRollbackPlan: false } });
+    assert.equal(available.find((action) => action.id === 'rollback-draft')?.type, 'confluenceDraft');
+
+    const unavailable = buildPathToGoActions({ ...base, confluence: { available: false, hasRollbackPlan: false } });
+    const disabled = unavailable.find((action) => action.id === 'rollback-draft-unavailable');
+    assert.equal(disabled.disabled, true);
+    assert.match(disabled.detail, /Confluence is unavailable/);
+    assert.equal(unavailable.some((action) => action.type === 'confluenceDraft'), false);
+  });
+
+  it('returns a failure summary without exposing raw request errors for a rejected Confluence draft', async () => {
+    const summary = await executeApprovedPathToGoActions({
+      requestJira: async () => ({ ok: true, status: 204, json: async () => ({}) }),
+      requestConfluence: async () => ({ ok: false, status: 403 }),
+      route: (strings, ...values) => strings.reduce((out, part, index) => out + part + (values[index] || ''), ''),
+      actions: [{ id: 'rollback-draft', type: 'confluenceDraft', label: 'Create a rollback plan draft', spaceId: '42', title: 'Draft' }],
+    });
+    assert.equal(summary.failed, 1);
+    assert.match(summary.results[0].message, /Failed: Could not complete Create a rollback plan draft/);
   });
 
   it('extracts nested ADF text and detects Acceptance Criteria accurately', () => {
@@ -113,6 +137,8 @@ describe('Jira & Confluence Release Services', () => {
     );
 
     assert.equal(parsed.found, true);
+    assert.equal(parsed.available, true);
+    assert.equal(parsed.verified, true);
     assert.equal(parsed.hasReleaseNotes, true);
     assert.equal(parsed.hasRollbackPlan, true);
     assert.equal(parsed.hasQaSignoff, true);
@@ -120,6 +146,19 @@ describe('Jira & Confluence Release Services', () => {
       parsed.pageUrl,
       'https://<your-site>.atlassian.net/wiki/spaces/SG/pages/555'
     );
+  });
+
+  it('marks failed Confluence checks unverified but treats a verified empty search as genuinely missing docs', async () => {
+    const route = (strings, ...values) => strings.reduce((out, part, index) => out + part + (values[index] || ''), '');
+    const unavailable = await fetchConfluenceReleaseData(async () => ({ ok: false, status: 403 }), route);
+    const failed = await fetchConfluenceReleaseData(async () => { throw new Error('request failed'); }, route);
+    const empty = await fetchConfluenceReleaseData(async () => ({ ok: true, json: async () => ({ results: [] }) }), route);
+
+    assert.equal(unavailable.verified, false);
+    assert.equal(failed.available, false);
+    assert.equal(failed.verified, false);
+    assert.equal(empty.available, true);
+    assert.equal(empty.verified, true);
   });
 
   it('builds consistent NO-GO, CAUTION, and GO demo scenarios', () => {

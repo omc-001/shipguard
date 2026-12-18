@@ -16,6 +16,8 @@ export function analyzeConfluencePage(page, siteUrl = '') {
       pageTitle: 'No Linked Release Page',
       pageUrl: '',
       spaceId: '',
+      available: false,
+      verified: false,
     };
   }
 
@@ -57,6 +59,8 @@ export function analyzeConfluencePage(page, siteUrl = '') {
     pageTitle: title,
     pageUrl,
     spaceId: String(page.space?.id || page.spaceId || ''),
+    available: true,
+    verified: true,
   };
 }
 
@@ -71,15 +75,21 @@ export async function fetchConfluenceReleaseData(requestConfluence, route, optio
   const titleClauses = terms.map((t) => `title ~ "${t}"`).join(' OR ');
   const cql = `type = "page" AND (${titleClauses}) ORDER BY lastmodified DESC`;
 
-  const res = await requestConfluence(
-    route`/wiki/rest/api/content/search?cql=${cql}&limit=5&expand=space,body.storage,version`
-  );
+  let res;
+  let data;
+  try {
+    res = await requestConfluence(
+      route`/wiki/rest/api/content/search?cql=${cql}&limit=5&expand=space,body.storage,version`
+    );
+    if (res.ok) data = await res.json();
+  } catch (_) {
+    return analyzeConfluencePage(null, options.siteUrl);
+  }
 
   if (!res.ok) {
     return analyzeConfluencePage(null, options.siteUrl);
   }
 
-  const data = await res.json();
   const pages = Array.isArray(data.results) ? data.results : [];
 
   const preferred =
@@ -93,5 +103,7 @@ export async function fetchConfluenceReleaseData(requestConfluence, route, optio
     pages[0] ||
     null;
 
-  return analyzeConfluencePage(preferred, options.siteUrl);
+  return preferred
+    ? analyzeConfluencePage(preferred, options.siteUrl)
+    : { ...analyzeConfluencePage(null, options.siteUrl), available: true, verified: true };
 }
