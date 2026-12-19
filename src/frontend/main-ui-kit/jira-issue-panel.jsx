@@ -88,7 +88,7 @@ const IssuePanelApp = () => {
     );
   }
 
-  const { issue, release } = data;
+  const { issue, issueContribution, release } = data;
   const report = release.report;
 
   return (
@@ -114,6 +114,21 @@ const IssuePanelApp = () => {
                 • <Strong>-{d.pointsDeducted} pts:</Strong> {d.title}
               </Text>
             ))}
+          </Stack>
+        </SectionMessage>
+
+        <SectionMessage appearance="information" title={`Release score contribution — ${issueContribution.versionName || 'selected release'}`}>
+          <Stack space="space.050">
+            <Text>{issueContribution.versionName
+              ? `This ticket's fixVersion (${issueContribution.versionName}) is evaluated as its release scope.`
+              : 'This ticket has no fixVersion; the selected project release scope is shown below.'}</Text>
+            <Text>
+              <Strong>Release:</Strong> {issueContribution.releaseScore}/100 ({issueContribution.releaseVerdict}); without {issue.key}, {issueContribution.scoreWithoutIssue}/100 ({issueContribution.verdictWithoutIssue}).
+            </Text>
+            <Text>
+              <Strong>Net score impact:</Strong> {issueContribution.scoreImpact > 0 ? '+' : ''}{issueContribution.scoreImpact} points.
+            </Text>
+            <Text>Review the full release score and Path to GO in the Release Gate.</Text>
           </Stack>
         </SectionMessage>
 

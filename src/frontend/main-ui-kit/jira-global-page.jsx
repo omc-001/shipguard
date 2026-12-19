@@ -17,7 +17,8 @@ import ForgeReconciler, {
   Text,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
-import { formatExecutionScoreSummary } from '../../engine/pathToGo.mjs';
+import { calculateScoreDelta, formatExecutionScoreSummary } from '../../engine/pathToGo.mjs';
+import { formatReleaseSummary } from '../../engine/releaseSummary.mjs';
 
 const ALL_ISSUES_VALUE = '__ALL__';
 
@@ -50,6 +51,7 @@ const App = () => {
   const [demoReleases, setDemoReleases] = useState([]);
   const [sampleHistory, setSampleHistory] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [summaryMessage, setSummaryMessage] = useState('');
 
   const loadGate = async (overrides = {}) => {
     setLoading(true);
@@ -206,6 +208,17 @@ const App = () => {
       setDemoOutcome({ appearance: 'error', title: 'Could not load sample history', details: [err?.message || 'Try again.'] });
     } finally {
       setHistoryLoading(false);
+    }
+  };
+
+  const handleCopySummary = async () => {
+    const summary = formatReleaseSummary(data);
+    setSummaryMessage(summary);
+    try {
+      await navigator.clipboard.writeText(summary);
+      setSummaryMessage('Release summary copied.');
+    } catch (_) {
+      setSummaryMessage('Copy is unavailable here; select and copy the summary below.');
     }
   };
 
@@ -549,6 +562,15 @@ const App = () => {
                 </Inline>
 
                 {commentBanner && <Text><Strong>{commentBanner}</Strong></Text>}
+                <Button appearance="subtle" onClick={handleCopySummary}>Copy summary</Button>
+                {summaryMessage && (
+                  <Box padding="space.100" backgroundColor="color.background.neutral.subtle">
+                    <Stack space="space.050">
+                      <Text>{summaryMessage === 'Release summary copied.' ? 'Release summary copied.' : summaryMessage.startsWith('Copy is unavailable') ? summaryMessage : ''}</Text>
+                      {formatReleaseSummary(data).split('\n').map((line, index) => <Text key={`summary-line-${index}`}>{line}</Text>)}
+                    </Stack>
+                  </Box>
+                )}
               </Stack>
             </SectionMessage>
 
@@ -688,11 +710,19 @@ const App = () => {
                       : `Actions complete: ${executionResult.summary.succeeded}/${executionResult.summary.total} succeeded (Score: ${executionResult.beforeScore} → ${executionResult.afterScore}/100)`}
                   >
                     <Stack space="space.075">
+                      {(() => {
+                        const delta = calculateScoreDelta(executionResult.beforeScore, executionResult.afterScore);
+                        return <Text><Strong>Before → After:</Strong> {delta.beforeScore} ({executionResult.beforeVerdict}) → {delta.afterScore} ({executionResult.afterVerdict}), {delta.delta >= 0 ? '+' : ''}{delta.delta} pts</Text>;
+                      })()}
+                      <Text><Strong>Actions executed:</Strong> {executionResult.summary.succeeded}/{executionResult.summary.total}</Text>
                       {executionResult.summary.results.map((r) => (
                         <Text key={r.id}>
                           {r.ok ? '✓' : '✗'} {r.message}
                         </Text>
                       ))}
+                      {(executionResult.updatedEvaluation?.report?.pathToGo?.teamSteps || []).length > 0 && (
+                        <Text><Strong>Remaining team work:</Strong> {executionResult.updatedEvaluation.report.pathToGo.teamSteps.map((step) => step.title).join('; ')}</Text>
+                      )}
                     </Stack>
                   </SectionMessage>
                 )}

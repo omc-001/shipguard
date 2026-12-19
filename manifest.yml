@@ -65,75 +65,6 @@ modules:
           type: string
           required: false
           description: Optional simulation mode ('no-go', 'caution', or 'go') when demonstrating ShipGuard without live tickets.
-    - key: create-blocker-subtask
-      name: Create Blocker Subtask
-      function: rovoCreateSubtask
-      actionVerb: CREATE
-      description: >
-        Creates a follow-up Jira subtask under a blocking release issue to track remediation or QA sign-off.
-        Always propose the parent issue key and summary and get user confirmation before calling this action.
-      inputs:
-        parentIssueKey:
-          title: Parent Jira Issue Key
-          type: string
-          required: true
-          description: The Jira issue key (for example, CLSD-4 or SG-101) to attach the remediation subtask to.
-        summary:
-          title: Subtask Summary
-          type: string
-          required: true
-          description: Short, clear title for the remediation subtask.
-        description:
-          title: Subtask Description
-          type: string
-          required: false
-          description: Optional acceptance criteria or verification steps for the subtask.
-    - key: post-risk-audit
-      name: Post Risk Audit Comment
-      function: rovoPostRiskAudit
-      actionVerb: CREATE
-      description: >
-        Posts a formatted ShipGuard Release Gate risk audit comment onto a Jira issue.
-        Always propose the target issue key and get user confirmation before calling this action.
-      inputs:
-        issueKey:
-          title: Jira Issue Key
-          type: string
-          required: true
-          description: The Jira issue key (for example, CLSD-4 or SG-101) where the risk audit comment should be posted.
-        projectKey:
-          title: Project Key
-          type: string
-          required: false
-          description: Optional Jira project key to evaluate before posting.
-        versionName:
-          title: Release Version
-          type: string
-          required: false
-          description: Optional Jira fixVersion name to evaluate before posting.
-        demoScenario:
-          title: Demo Scenario
-          type: string
-          required: false
-          description: Optional demo scenario ('no-go', 'caution', or 'go').
-    - key: assign
-      name: Assign Release Issue
-      function: rovoAssignIssue
-      actionVerb: UPDATE
-      description: >
-        Assigns an open Jira release issue to the current user (default) or a specified Jira user.
-        Always propose the issue key and assignee and get user confirmation before calling this action.
-      inputs:
-        issueKey:
-          title: Jira Issue Key
-          type: string
-          required: true
-          description: The Jira issue key (for example, CLSD-5 or SG-102) to assign.
-        assigneeQuery:
-          title: Assignee Name or Email
-          type: string
-          required: false
-          description: Optional name or email of the Jira user. Leave empty or pass 'me' to assign to the current user.
     - key: propose-path-to-go-plan
       name: Propose Path to GO Plan
       function: rovoProposePathToGoPlan
@@ -159,7 +90,7 @@ modules:
           description: Jira release version ID. Provide this or versionName.
     - key: apply-confirmed-path-to-go-plan
       name: Apply Confirmed Path to GO Plan
-      function: rovoApplyConfirmedPathToGoPlan
+      function: rovoApplyPlan
       actionVerb: UPDATE
       description: >
         Applies only action IDs from the caller's own unexpired stored Path to GO plan after explicit user confirmation.
@@ -271,15 +202,9 @@ modules:
       handler: jira-issue-panel.handler
     - key: rovoEvaluateRelease
       handler: rovo-agent.evaluateRelease
-    - key: rovoCreateSubtask
-      handler: rovo-agent.createBlockerSubtask
-    - key: rovoPostRiskAudit
-      handler: rovo-agent.postRiskAudit
-    - key: rovoAssignIssue
-      handler: rovo-agent.assignIssue
     - key: rovoProposePathToGoPlan
       handler: rovo-agent.proposePathToGoPlan
-    - key: rovoApplyConfirmedPathToGoPlan
+    - key: rovoApplyPlan
       handler: rovo-agent.applyConfirmedPathToGoPlan
     - key: mcpCheckReadiness
       handler: mcp.checkReleaseReadiness

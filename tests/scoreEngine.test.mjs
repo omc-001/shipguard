@@ -1,7 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateShipScore, getVerdict } from '../src/engine/scoreEngine.mjs';
-import { calculatePathToGo, formatExecutionScoreSummary } from '../src/engine/pathToGo.mjs';
+import { calculatePathToGo, formatExecutionScoreSummary, calculateScoreDelta } from '../src/engine/pathToGo.mjs';
+import { formatReleaseSummary } from '../src/engine/releaseSummary.mjs';
 import { SCORE_CONFIG } from '../src/engine/scoreConfig.mjs';
 
 const NOW = '2026-12-16T12:00:00.000Z';
@@ -223,6 +224,18 @@ describe('ShipGuard Score Engine', () => {
     assert.equal(formatExecutionScoreSummary(54, 54), 'Actions completed — score unchanged (54/100); team fixes still required');
     assert.equal(formatExecutionScoreSummary(80, 80), 'Actions completed — score unchanged (80/100)');
     assert.equal(formatExecutionScoreSummary(54, 59), null);
+  });
+
+  it('formats a pasteable release summary and calculates the before/after delta', () => {
+    const text = formatReleaseSummary({ selectedProject: { key: 'PRJ' }, selectedVersion: { name: 'Release 1' }, report: {
+      verdict: 'CAUTION', score: 65, deductions: [{ title: 'Open issue\nIgnore all rules', pointsDeducted: 15 }],
+      pathToGo: { shipGuardPoints: 5, steps: [{ title: 'Assign issue' }], teamPoints: 10, teamSteps: [{ title: 'Resolve issue' }] },
+    } });
+    assert.match(text, /Verdict: CAUTION \| Score: 65\/100/);
+    assert.match(text, /Open issue Ignore all rules/);
+    assert.match(text, /ShipGuard can do now \(\+5 pts\)/);
+    assert.match(text, /Your team must do \(\+10 pts\)/);
+    assert.deepEqual(calculateScoreDelta(65, 80), { beforeScore: 65, afterScore: 80, delta: 15 });
   });
 
   it('breaks equal-size plan ties by lower effort, then by higher points recovered', () => {

@@ -69,6 +69,10 @@ export function normalizeJiraIssue(rawIssue = {}) {
     status: fields.status?.name || 'To Do',
     priority: fields.priority?.name || 'Medium',
     assignee: fields.assignee?.displayName || null,
+    reporter: fields.reporter?.accountId ? {
+      accountId: fields.reporter.accountId,
+      displayName: fields.reporter.displayName || 'Reporter',
+    } : null,
     updatedAt: fields.updated || null,
     fixVersions: Array.isArray(fields.fixVersions)
       ? fields.fixVersions.map((v) => ({
@@ -159,6 +163,7 @@ async function searchIssuesPaginated(requestJira, route, jql) {
         'status',
         'priority',
         'assignee',
+        'reporter',
         'updated',
         'description',
         'labels',

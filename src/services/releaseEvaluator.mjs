@@ -184,10 +184,12 @@ export function buildPathToGoActions(evaluation) {
   const actions = [];
   const unassigned = open.filter((issue) => !issue.assignee && isIssueKeyForProject(issue.key, projectKey));
   const assignmentPenalty = deductions.find((item) => item.ruleId === 'UNASSIGNED_ISSUE');
-  if (unassigned.length && assignmentPenalty) actions.push({
-    id: 'assign-unassigned', type: 'assign', issueKeys: unassigned.map((issue) => issue.key),
-    label: `Assign ${unassigned.length} unassigned issue(s) to you`,
-    detail: 'Assign open, unassigned Jira issues in this release to establish clear ownership.',
+  const assignments = unassigned.map((issue) => suggestIssueAssignee(issue, evaluation.currentUser))
+    .filter(Boolean);
+  if (assignments.length && assignmentPenalty) actions.push({
+    id: 'assign-unassigned', type: 'assign', assignments,
+    label: `Assign ${assignments.length} unassigned issue(s) to suggested owners`,
+    detail: 'Suggested owners are the issue reporter when available, otherwise the current Jira user.',
     scoreChanging: true, pointsRecovered: assignmentPenalty.pointsDeducted,
     effort: assignmentPenalty.effort,
   });
@@ -239,6 +241,19 @@ export function buildPathToGoActions(evaluation) {
   return actions;
 }
 
+/** Prefers the issue reporter; uses the current Jira user when no reporter account is present. */
+export function suggestIssueAssignee(issue = {}, currentUser = null) {
+  const reporter = issue.reporter?.accountId ? issue.reporter : null;
+  const fallback = currentUser?.accountId ? currentUser : null;
+  const assignee = reporter || fallback;
+  return assignee ? {
+      issueKey: issue.key,
+      accountId: assignee.accountId,
+      displayName: assignee.displayName || 'Suggested Jira user',
+      reason: reporter ? 'Suggested because they reported this issue.' : 'Suggested as the current Jira user because no reporter account is available.',
+    } : null;
+}
+
 /** Executes only the selected actions that were loaded from the server-side proposal. */
 export async function executeApprovedPathToGoActions({ requestJira, requestConfluence, route, accountId, actions = [] }) {
   const results = [];
@@ -246,15 +261,23 @@ export async function executeApprovedPathToGoActions({ requestJira, requestConfl
   for (const action of actions) {
     try {
       if (action.type === 'assign') {
-        if (!accountId) throw new Error('Could not identify your Atlassian account for assignment.');
-        for (const issueKey of action.issueKeys || []) {
+        const assignments = action.assignments?.length
+          ? action.assignments
+          : (action.issueKeys || []).map((issueKey) => ({ issueKey, accountId, displayName: 'current Jira user' }));
+        for (const assignment of assignments) {
+          const { issueKey } = assignment;
+          const targetAccountId = assignment.accountId || accountId;
+          if (!targetAccountId) {
+            results.push({ id: `${action.id}-${issueKey}`, ok: false, message: `Failed: No suggested Jira owner is available for ${issueKey}.` });
+            continue;
+          }
           try {
             const response = await requestJira(route`/rest/api/3/issue/${issueKey}/assignee`, {
               method: 'PUT', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-              body: JSON.stringify({ accountId }),
+              body: JSON.stringify({ accountId: targetAccountId }),
             });
             results.push({ id: `${action.id}-${issueKey}`, ok: response.ok,
-              message: response.ok ? `Assigned ${issueKey} to you.` : `Failed: Jira rejected assignment for ${issueKey} (HTTP ${response.status}).` });
+              message: response.ok ? `Assigned ${issueKey} to ${assignment.displayName || 'the suggested owner'} (${assignment.reason || 'current Jira user fallback'}).` : `Failed: Jira rejected assignment for ${issueKey} (HTTP ${response.status}).` });
           } catch {
             results.push({ id: `${action.id}-${issueKey}`, ok: false,
               message: `Failed: Could not assign ${issueKey}.` });
@@ -362,6 +385,19 @@ export async function evaluateReleaseReadiness({
     },
     { siteUrl: resolvedSiteUrl, now: new Date() }
   );
+  const hasUnassigned = jiraData.issues.some((issue) => !issue.assignee);
+  let currentUser = null;
+  if (hasUnassigned) {
+    try {
+      const me = await requestJira(route`/rest/api/3/myself`);
+      if (me.ok) {
+        const user = await me.json();
+        if (user?.accountId) currentUser = { accountId: user.accountId, displayName: user.displayName || 'Current Jira user' };
+      }
+    } catch (_) {
+      // Reporter suggestions remain available when the current-user lookup is unavailable.
+    }
+  }
 
   const evaluation = {
     mode: jiraData.issues.length > 0 ? 'live' : 'live-empty',
@@ -374,6 +410,7 @@ export async function evaluateReleaseReadiness({
     issuesHasMore: jiraData.issuesHasMore,
     confluence: confluenceData,
     issues: jiraData.issues,
+    currentUser,
     report,
   };
 
@@ -392,7 +429,7 @@ export async function evaluateIssuePanelContext({
 }) {
   const resolvedSiteUrl = await resolveSiteUrl(requestJira, route, siteUrl);
   const issueRes = await requestJira(
-    route`/rest/api/3/issue/${issueKey}?fields=summary,status,priority,assignee,updated,description,labels,fixVersions,project`
+    route`/rest/api/3/issue/${issueKey}?fields=summary,status,priority,assignee,reporter,updated,description,labels,fixVersions,project`
   );
 
   if (!issueRes.ok) {
@@ -403,7 +440,7 @@ export async function evaluateIssuePanelContext({
   const normalized = normalizeJiraIssue(rawIssue);
   const issueAssessment = analyzeSingleIssueRisk(normalized, resolvedSiteUrl);
   const projectKey = rawIssue.fields?.project?.key || '';
-  const versionName = normalized.fixVersions[0]?.name || '';
+  const issueVersion = normalized.fixVersions[0] || null;
 
   const releaseEvaluation = await evaluateReleaseReadiness({
     requestJira,
@@ -411,11 +448,28 @@ export async function evaluateIssuePanelContext({
     route,
     siteUrl: resolvedSiteUrl,
     projectKey,
-    versionName,
+    versionName: issueVersion?.name || '',
+    versionId: issueVersion?.id || '',
   });
+
+  const withoutIssue = calculateShipScore({
+    issues: releaseEvaluation.issues.filter((item) => item.key !== issueKey),
+    confluence: releaseEvaluation.confluence,
+    siteUrl: resolvedSiteUrl,
+  }, { siteUrl: resolvedSiteUrl, now: new Date(releaseEvaluation.report.evaluatedAt) });
+  const issueContribution = {
+    issueKey,
+    versionName: releaseEvaluation.selectedVersion?.name || issueVersion?.name || '',
+    releaseScore: releaseEvaluation.report.score,
+    releaseVerdict: releaseEvaluation.report.verdict,
+    scoreWithoutIssue: withoutIssue.score,
+    scoreImpact: releaseEvaluation.report.score - withoutIssue.score,
+    verdictWithoutIssue: withoutIssue.verdict,
+  };
 
   return {
     issue: issueAssessment,
+    issueContribution,
     release: releaseEvaluation,
   };
 }

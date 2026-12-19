@@ -7,14 +7,47 @@ import {
   fetchJiraReleaseData,
 } from '../src/services/jiraService.mjs';
 import { analyzeConfluencePage, fetchConfluenceReleaseData } from '../src/services/confluenceService.mjs';
-import { buildDemoScenario, buildPathToGoActions, executeApprovedPathToGoActions } from '../src/services/releaseEvaluator.mjs';
+import { buildDemoScenario, buildPathToGoActions, executeApprovedPathToGoActions, suggestIssueAssignee, evaluateIssuePanelContext } from '../src/services/releaseEvaluator.mjs';
 import { calculateShipScore } from '../src/engine/scoreEngine.mjs';
 import { SCORE_CONFIG } from '../src/engine/scoreConfig.mjs';
 
 describe('Jira & Confluence Release Services', () => {
+  it('suggests the reporter first and uses current-user fallback without hardcoded identities', () => {
+    const reporter = suggestIssueAssignee({ key: 'PRJ-1', reporter: { accountId: 'reporter-1', displayName: 'Reporter' } }, { accountId: 'me-1', displayName: 'Me' });
+    const fallback = suggestIssueAssignee({ key: 'PRJ-2', reporter: null }, { accountId: 'me-1', displayName: 'Me' });
+    assert.equal(reporter.accountId, 'reporter-1');
+    assert.match(reporter.reason, /reported this issue/);
+    assert.equal(fallback.accountId, 'me-1');
+    assert.match(fallback.reason, /current Jira user/);
+    assert.equal(suggestIssueAssignee({ key: 'PRJ-3' }), null);
+  });
+
+  it('syncs issue-panel evaluation to the ticket fixVersion and reports its score contribution', async () => {
+    const route = (strings, ...values) => strings.reduce((out, part, index) => out + part + (values[index] || ''), '');
+    const requested = [];
+    const issue = { key: 'PRJ-7', fields: { summary: 'Release ticket', status: { name: 'To Do' }, priority: { name: 'Medium' }, assignee: { displayName: 'Owner' }, updated: '2026-12-19T00:00:00Z', description: 'Acceptance Criteria: complete', fixVersions: [{ id: 'v-9', name: 'Release 9', released: false }], project: { key: 'PRJ' } } };
+    const requestJira = async (path, options = {}) => {
+      const url = String(path); requested.push(url);
+      if (url.startsWith('/rest/api/3/issue/PRJ-7?')) return { ok: true, json: async () => issue };
+      if (url.startsWith('/rest/api/3/project/search')) return { ok: true, json: async () => ({ values: [{ id: '1', key: 'PRJ', name: 'Project' }] }) };
+      if (url === '/rest/api/3/project/PRJ/versions') return { ok: true, json: async () => [{ id: 'v-9', name: 'Release 9', released: false }] };
+      if (url === '/rest/api/3/search/jql') {
+        const jql = JSON.parse(options.body).jql;
+        assert.match(jql, /fixVersion = "Release 9"/);
+        return { ok: true, json: async () => ({ issues: [issue], isLast: true }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const data = await evaluateIssuePanelContext({ requestJira, requestConfluence: async () => ({ ok: false, status: 403 }), route, issueKey: 'PRJ-7', siteUrl: 'https://example.atlassian.net' });
+    assert.equal(data.release.selectedVersion.id, 'v-9');
+    assert.equal(data.issueContribution.versionName, 'Release 9');
+    assert.equal(data.issueContribution.scoreImpact, -5);
+    assert.ok(requested.some((url) => url.includes('issue/PRJ-7?fields=') && url.includes('reporter')));
+  });
+
   it('proposes concrete Path to GO actions and marks only assignment as score-changing', () => {
     const evaluation = {
-      selectedProject: { key: 'CLSD' }, selectedVersion: { name: 'ShipGuard Demo Release' },
+      selectedProject: { key: 'CLSD' }, selectedVersion: { name: 'ShipGuard Demo Release' }, currentUser: { accountId: 'current-1', displayName: 'Current user' },
       issues: [
         { key: 'CLSD-1', summary: 'Blocked payment retry', status: 'In Progress', priority: 'Blocker', assignee: 'Owner' },
         { key: 'CLSD-2', summary: 'Add session criteria', status: 'To Do', priority: 'Medium', assignee: null },

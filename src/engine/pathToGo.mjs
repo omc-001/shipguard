@@ -24,6 +24,13 @@ export function formatExecutionScoreSummary(beforeScore, afterScore, targetScore
   return `Actions completed — score unchanged (${afterScore}/100)${afterScore < targetScore ? '; team fixes still required' : ''}`;
 }
 
+/** Returns a compact, safe score comparison for completed remediation actions. */
+export function calculateScoreDelta(beforeScore, afterScore) {
+  const before = Number(beforeScore) || 0;
+  const after = Number(afterScore) || 0;
+  return { beforeScore: before, afterScore: after, delta: after - before };
+}
+
 /** Exhaustively finds the smallest subset of genuinely score-changing fixes. */
 export function calculatePathToGo(deductions = [], totalDeductions = 0, targetScore = SCORE_CONFIG.verdictThresholds.go) {
   const maxScore = SCORE_CONFIG.maxScore;

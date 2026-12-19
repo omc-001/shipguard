@@ -145,7 +145,9 @@ resolver.define('executePathToGoPlan', async (req) => {
   return {
     summary: applied.summary,
     beforeScore: beforeEvaluation.report?.score ?? 0,
+    beforeVerdict: beforeEvaluation.report?.verdict || 'Unknown',
     afterScore: updatedEvaluation.report?.score ?? 0,
+    afterVerdict: updatedEvaluation.report?.verdict || 'Unknown',
     updatedEvaluation: after,
   };
 });
