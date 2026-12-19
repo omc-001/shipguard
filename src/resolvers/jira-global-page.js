@@ -1,5 +1,5 @@
 import Resolver from '@forge/resolver';
-import api, { route } from '@forge/api';
+import api, { getAppContext, route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import { randomUUID } from 'node:crypto';
 import {
@@ -9,12 +9,11 @@ import {
   executeApprovedPathToGoActions,
   postGateReportComment,
 } from '../services/releaseEvaluator.mjs';
+import { executeStoredRemediationPlan, storeRemediationPlan } from '../services/remediationPlan.mjs';
 import { calculateShipScore } from '../engine/scoreEngine.mjs';
 import { loadDemoData, removeDemoData } from '../services/demoData.mjs';
 
 const resolver = new Resolver();
-
-const PLAN_TTL_MINUTES = 30;
 
 function demoProvenanceKey(req, projectKey) {
   const siteScope = req.context?.cloudId || req.context?.siteUrl;
@@ -34,20 +33,26 @@ async function recordCreatedDemoId(req, projectKey, recordType, record) {
 
 async function attachStoredPlan(evaluation, req) {
   const actions = evaluation.mode === 'demo' ? [] : buildPathToGoActions(evaluation);
-  if (!actions.length) return { ...evaluation, planId: null, remediationPlan: [] };
+  if (!actions.length || !evaluation.selectedProject || !evaluation.selectedVersion) {
+    return { ...evaluation, planId: null, remediationPlan: [] };
+  }
   const planId = randomUUID();
-  const now = Date.now();
-  await kvs.set(`path-plan:${planId}`, {
+  const appContext = getAppContext();
+  const stored = await storeRemediationPlan({
+    kvs,
     planId,
-    accountId: req.context?.accountId || '',
-    projectKey: evaluation.selectedProject?.key || '',
-    versionName: evaluation.selectedVersion?.name || '',
-    siteUrl: req.context?.siteUrl || '',
-    createdAt: now,
-    expiresAt: now + PLAN_TTL_MINUTES * 60_000,
     actions,
-  }, { ttl: { unit: 'MINUTES', value: PLAN_TTL_MINUTES } });
-  return { ...evaluation, planId, remediationPlan: actions };
+    identity: {
+      installationId: appContext.installationAri?.toString(),
+      product: 'jira',
+      accountId: req.context?.accountId,
+      site: req.context?.cloudId || req.context?.siteUrl,
+      projectKey: evaluation.selectedProject?.key,
+      versionName: evaluation.selectedVersion?.name,
+      versionId: evaluation.selectedVersion?.id,
+    },
+  });
+  return { ...evaluation, planId: stored.planId, remediationPlan: stored.actions };
 }
 
 resolver.define('getReleaseReadiness', async (req) => {
@@ -97,18 +102,6 @@ resolver.define('executePathToGoPlan', async (req) => {
   const payload = req.payload || {};
   const siteUrl = req.context?.siteUrl || '';
   const accountId = req.context?.accountId || '';
-  if (payload.approved !== true || !payload.planId || !Array.isArray(payload.actionIds) || payload.actionIds.length === 0) {
-    throw new Error('Select one or more proposed actions and explicitly approve them first.');
-  }
-  const uniqueIds = [...new Set(payload.actionIds)];
-  if (uniqueIds.length !== payload.actionIds.length) throw new Error('The selected action list is invalid. Refresh the release plan and try again.');
-  const stored = await kvs.get(`path-plan:${payload.planId}`);
-  if (!stored || stored.expiresAt <= Date.now()) throw new Error('This release plan expired. Re-evaluate the gate to create a fresh plan.');
-  if (!stored.accountId || stored.accountId !== accountId) throw new Error('This release plan belongs to another Atlassian user. Re-evaluate it under your account.');
-  if (stored.siteUrl !== siteUrl) throw new Error('This release plan belongs to another Atlassian site. Re-evaluate the gate.');
-  if (stored.projectKey !== payload.projectKey || stored.versionName !== payload.versionName) throw new Error('The selected project or release changed. Re-evaluate the gate before approving actions.');
-  const selectedActions = uniqueIds.map((id) => stored.actions.find((action) => action.id === id));
-  if (selectedActions.some((action) => !action)) throw new Error('One or more selected actions are not part of this stored release plan.');
   const beforeEvaluation = await evaluateReleaseReadiness({
     requestJira: api.asUser().requestJira,
     requestConfluence: api.asUser().requestConfluence,
@@ -119,35 +112,38 @@ resolver.define('executePathToGoPlan', async (req) => {
     demoScenario: '',
   });
 
-  try {
-    await kvs.set(`path-plan-execution:${payload.planId}`, { accountId, startedAt: Date.now() }, {
-      ttl: { unit: 'MINUTES', value: PLAN_TTL_MINUTES }, keyPolicy: 'FAIL_IF_EXISTS',
-    });
-  } catch (_) {
-    throw new Error('This plan was already submitted or could not be safely locked. No actions were run; re-evaluate the gate.');
-  }
-
-  const summary = await executeApprovedPathToGoActions({
-    requestJira: api.asUser().requestJira,
-    requestConfluence: api.asUser().requestConfluence,
-    route,
-    accountId,
-    actions: selectedActions,
+  const applied = await executeStoredRemediationPlan({
+    kvs,
+    identity: {
+      installationId: getAppContext().installationAri?.toString(), product: 'jira', accountId,
+      site: req.context?.cloudId || siteUrl, projectKey: payload.projectKey, versionName: payload.versionName,
+      versionId: payload.versionId,
+    },
+    payload: { ...payload, confirmation: payload.approved === true ? 'CONFIRM' : payload.confirmation },
+    executeActions: (actions) => executeApprovedPathToGoActions({
+      requestJira: api.asUser().requestJira,
+      requestConfluence: api.asUser().requestConfluence,
+      route,
+      accountId,
+      actions,
+    }),
+    rescore: () => evaluateReleaseReadiness({
+      requestJira: api.asUser().requestJira,
+      requestConfluence: api.asUser().requestConfluence,
+      route,
+      siteUrl,
+      projectKey: payload.projectKey || beforeEvaluation.selectedProject?.key || '',
+      versionName: payload.versionName || '',
+      demoScenario: '',
+    }),
   });
 
-  const updatedEvaluation = await evaluateReleaseReadiness({
-    requestJira: api.asUser().requestJira,
-    requestConfluence: api.asUser().requestConfluence,
-    route,
-    siteUrl,
-    projectKey: payload.projectKey || beforeEvaluation.selectedProject?.key || '',
-    versionName: payload.versionName || '',
-    demoScenario: '',
-  });
+  if (applied.alreadyDone) return { alreadyDone: true, message: applied.message, summary: applied.results };
+  const updatedEvaluation = applied.updated;
 
   const after = await attachStoredPlan(updatedEvaluation, req);
   return {
-    summary,
+    summary: applied.summary,
     beforeScore: beforeEvaluation.report?.score ?? 0,
     afterScore: updatedEvaluation.report?.score ?? 0,
     updatedEvaluation: after,

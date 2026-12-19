@@ -8,6 +8,12 @@ import { fetchConfluenceReleaseData } from './confluenceService.mjs';
 
 const DONE_STATUSES = new Set(['done', 'closed', 'resolved', 'released']);
 
+function isIssueKeyForProject(issueKey, projectKey) {
+  const prefix = `${String(projectKey || '').toUpperCase()}-`;
+  const key = String(issueKey || '').toUpperCase();
+  return Boolean(projectKey) && key.startsWith(prefix) && /^\d+$/.test(key.slice(prefix.length));
+}
+
 export async function resolveSiteUrl(requestJira, route, fallbackUrl = '') {
   if (fallbackUrl) return String(fallbackUrl).replace(/\/+$/, '');
   try {
@@ -174,29 +180,28 @@ export function buildPathToGoActions(evaluation) {
   const issues = Array.isArray(evaluation?.issues) ? evaluation.issues : [];
   const deductions = evaluation?.report?.deductions || [];
   const projectKey = evaluation?.selectedProject?.key || '';
-  const versionName = evaluation?.selectedVersion?.name || 'Active Release';
   const open = issues.filter((issue) => !DONE_STATUSES.has(String(issue.status || '').toLowerCase()));
   const actions = [];
-  const unassigned = open.filter((issue) => !issue.assignee);
+  const unassigned = open.filter((issue) => !issue.assignee && isIssueKeyForProject(issue.key, projectKey));
   const assignmentPenalty = deductions.find((item) => item.ruleId === 'UNASSIGNED_ISSUE');
   if (unassigned.length && assignmentPenalty) actions.push({
     id: 'assign-unassigned', type: 'assign', issueKeys: unassigned.map((issue) => issue.key),
     label: `Assign ${unassigned.length} unassigned issue(s) to you`,
-    detail: unassigned.map((issue) => `${issue.key}: ${issue.summary}`).join('; '),
+    detail: 'Assign open, unassigned Jira issues in this release to establish clear ownership.',
     scoreChanging: true, pointsRecovered: assignmentPenalty.pointsDeducted,
     effort: assignmentPenalty.effort,
   });
 
   const staleEvidence = deductions.find((item) => item.ruleId === 'STALE_IN_PROGRESS')?.evidence || [];
-  const staleIssue = open.find((issue) => staleEvidence.some((item) => item.label === issue.key));
+  const staleIssue = open.find((issue) => isIssueKeyForProject(issue.key, projectKey) && staleEvidence.some((item) => item.label === issue.key));
   if (staleIssue) actions.push({
     id: `nudge-${staleIssue.key}`, type: 'comment', issueKey: staleIssue.key,
     label: `Post a check-in on stale issue ${staleIssue.key}`,
     detail: 'Asks the owner for a current status and blockers; this comment alone does not recover score.',
-    commentLines: [`ShipGuard check-in for ${versionName}`, 'Please update the current status, next step, and any blocker for this stale release issue.'],
+    commentLines: ['ShipGuard release check-in', 'Please update the current status, next step, and any blocker for this stale release issue.'],
   });
 
-  const blocker = open.find((issue) => ['blocker', 'highest'].includes(String(issue.priority || '').toLowerCase()));
+  const blocker = open.find((issue) => isIssueKeyForProject(issue.key, projectKey) && ['blocker', 'highest'].includes(String(issue.priority || '').toLowerCase()));
   if (blocker && projectKey) actions.push({
     id: `subtask-${blocker.key}`, type: 'subtask', issueKey: blocker.key, projectKey,
     summary: `[ShipGuard] Verify release blocker ${blocker.key}`,
@@ -205,7 +210,7 @@ export function buildPathToGoActions(evaluation) {
   });
 
   const missingAcEvidence = deductions.find((item) => item.ruleId === 'MISSING_AC')?.evidence || [];
-  const missingAc = issues.find((issue) => missingAcEvidence.some((item) => item.label === issue.key));
+  const missingAc = issues.find((issue) => isIssueKeyForProject(issue.key, projectKey) && missingAcEvidence.some((item) => item.label === issue.key));
   if (missingAc) actions.push({
     id: `request-ac-${missingAc.key}`, type: 'comment', issueKey: missingAc.key,
     label: `Request acceptance criteria on ${missingAc.key}`,
@@ -217,7 +222,7 @@ export function buildPathToGoActions(evaluation) {
     if (evaluation.confluence?.available !== false && evaluation.confluence?.spaceId) {
       actions.push({
         id: 'rollback-draft', type: 'confluenceDraft', spaceId: evaluation.confluence.spaceId,
-        title: `[Draft] ${versionName} Rollback Plan`,
+        title: 'ShipGuard Rollback Plan Draft',
         label: 'Create a rollback plan draft in Confluence',
         detail: 'Creates an editable draft. It does not count as a verified rollback plan or recover score.',
       });
