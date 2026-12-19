@@ -44,8 +44,8 @@ const IssuePanelApp = () => {
     try {
       const res = await invoke('getIssueReadiness', { issueKey });
       setData(res);
-    } catch (err) {
-      setError(err?.message || 'Unable to load ShipGuard issue readiness.');
+    } catch {
+      setError('Unable to load issue readiness. Check Jira access and try again.');
     } finally {
       setLoading(false);
     }
@@ -62,14 +62,22 @@ const IssuePanelApp = () => {
     try {
       const res = await invoke('postIssueGateComment', { issueKey });
       setPostedMsg(`Posted Gate Report (${res.verdict} — ${res.score}/100) to ${issueKey}.`);
-    } catch (err) {
-      setPostedMsg(err?.message || 'Failed to post comment.');
+    } catch {
+      setPostedMsg('Could not post the report. Check Jira access and try again.');
     } finally {
       setPosting(false);
     }
   };
 
-  if (loading || !issueKey) {
+  if (!issueKey) {
+    return (
+      <SectionMessage appearance="information" title="Open a Jira issue">
+        <Text>ShipGuard readiness appears when an issue is selected.</Text>
+      </SectionMessage>
+    );
+  }
+
+  if (loading) {
     return (
       <Box padding="space.150">
         <Inline space="space.100" alignBlock="center">

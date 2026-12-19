@@ -49,21 +49,10 @@ function safeError(action, response) {
   return `ShipGuard could not ${action} (HTTP ${response.status}).`;
 }
 
-async function safeErrorWithDetails(action, response) {
-  const message = safeError(action, response);
-  try {
-    const payload = await response.json();
-    const details = typeof payload?.message === 'string'
-      ? payload.message
-      : typeof payload?.errorMessage === 'string'
-        ? payload.errorMessage
-        : payload && typeof payload === 'object'
-          ? JSON.stringify(payload)
-          : String(payload || '');
-    return details ? `${message} Details: ${details.slice(0, 350)}` : message;
-  } catch (_) {
-    return message;
-  }
+export function escapeHtml(value) {
+  return String(value || '').replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character]);
 }
 
 function escapeJql(value) {
@@ -290,7 +279,7 @@ async function createOrReuseDemoPage(requestConfluence, route, projectKey, versi
 
   const body = [
     `<p>${DEMO_MARKER}</p>`,
-    `<h2>Release Notes</h2><p>Sample readiness notes for ${versionName} in ${projectKey}.</p>`,
+    `<h2>Release Notes</h2><p>Sample readiness notes for ${escapeHtml(versionName)} in ${escapeHtml(projectKey)}.</p>`,
     '<h2>QA Sign-off</h2><p>Smoke tests and retry-path checks are recorded as complete for this sample.</p>',
     ...(release.includeRollbackPlan
       ? ['<h2>Rollback Plan</h2><p>If the release causes elevated errors, pause rollout, restore the previous deployment, and verify the recovery checks.</p>']
@@ -306,7 +295,7 @@ async function createOrReuseDemoPage(requestConfluence, route, projectKey, versi
       body: { representation: 'storage', value: body },
     }),
   });
-  if (!createResponse.ok) throw new Error(await safeErrorWithDetails('create the demo rollback page', createResponse));
+  if (!createResponse.ok) throw new Error(safeError('create the demo rollback page', createResponse));
   const page = await parseJson(createResponse);
   if (page.id) await onRecordCreated?.('pages', { id: String(page.id), title: page.title || pageTitle });
   return { created: true, title: page.title || pageTitle, id: page.id, spaceKey: space.key };
@@ -328,8 +317,8 @@ export async function loadDemoData({ requestJira, requestConfluence, route, proj
     try {
       confluencePage = await createOrReuseDemoPage(requestConfluence, route, project.key, version.name, release, onRecordCreated);
       if (confluencePage.warning) warnings.push(confluencePage.warning);
-    } catch (error) {
-      warnings.push(error?.message || 'A Confluence demo page could not be created. Jira demo data was loaded.');
+    } catch {
+      warnings.push('A Confluence demo page could not be created. Jira demo data was loaded.');
     }
     releases.push({ key: release.key, versionName: version.name, issues, confluencePage });
   }

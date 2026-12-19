@@ -1,22 +1,60 @@
-# ShipGuard
+# ShipGuard — Release Gate Judge Pack (Draft)
 
-ShipGuard evaluates Jira release readiness using fixVersion issues and Confluence release documentation. The Jira global page and issue panel work independently of Rovo.
+> **Distribution TODO:** Replace `[FORGE SHARING LINK]` with the verified judge installation link before sharing this pack. The app’s repository and manifest do not contain that link.
+>
+> **MCP setup TODO:** Configure the Forge MCP connection in the judge’s VS Code before the demo. Use the endpoint and setup instructions from the team’s verified Forge distribution; this draft intentionally does not invent a URL or client configuration.
+
+## What ShipGuard does
+
+ShipGuard is a Jira release-readiness gate. It evaluates issues assigned to a Jira `fixVersion` and checks matching Confluence release documentation. A deterministic scoring engine produces a score from 0 to 100, a **GO**, **CAUTION**, or **NO-GO** verdict, and deductions with linked issue or documentation evidence and suggested remediation.
+
+The default verdict thresholds are GO at 80 or above, CAUTION from 55 through 79, and NO-GO below 55. Open unassigned issues can be assigned through a proposed Path to GO plan. Other issues that require product, engineering, or QA judgment remain in **Your team must do**. ShipGuard’s comments and follow-up subtasks do not themselves recover score.
+
+When Confluence is unavailable, not permitted, or cannot be verified, the Confluence checks are shown as **could not verify** and add zero penalty. A genuinely missing document is scored only after a successful Confluence check.
+
+## Five-minute judge quickstart
+
+Have the app installed and the Forge MCP connection configured before starting the five-minute walkthrough.
+
+1. Install ShipGuard using the verified Forge sharing link: **[FORGE SHARING LINK]**. Open **ShipGuard Release Gate** from Jira’s Apps navigation. If prompted, choose a Jira project you can access.
+2. Click **Load demo data** once. ShipGuard creates or reuses its three demo release fixtures in the selected project. If a demo result includes warnings, review them before continuing.
+3. Click **Almost Ready**, **Blocked**, and **Ready to Go** to inspect each release score and its evidence. On a freshly created fixture, **Almost Ready** starts below GO and re-scores at **85 (GO)** after owner assignment. If the loader reuses existing demo issues, the live score reflects their current Jira fields.
+4. In **Almost Ready**, review **ShipGuard can do now** and **Your team must do**. Select the offered owner-assignment checkbox, click **Approve & Execute Selected**, and review the result and **Before → After** score card. Only selected actions from the stored plan are executed.
+5. Open a Jira issue in the release and inspect the **ShipGuard Readiness** Issue Panel. It evaluates the issue’s own `fixVersion` when present and shows the release score and the issue’s net score impact. **Open Full Gate** returns to the Release Gate.
+6. In **Ask Rovo**, open **ShipGuard Release Gatekeeper**. Ask it to evaluate the project and release. Then ask it to propose a Path to GO plan, review the plan ID and action IDs, explicitly confirm the action IDs, and let it apply that stored plan. The app requires the stored plan, current user/site/project/version identity, selected action IDs, `approved=true`, and `CONFIRM`; plans expire after 30 minutes.
+7. In VS Code, select the preconfigured ShipGuard Forge MCP connection and call `path-to-go-preview` with the selected Jira project key and `ShipGuard Demo — Almost Ready` as `versionName`. Also try the read-only `check-release-readiness` and `my-release-blockers` tools. MCP tools do not execute remediation actions.
+8. Optionally click **Remove demo data**. Removal uses only exact IDs recorded by ShipGuard when it created records. Reused or older records that were never recorded are not automatically adopted for deletion. A Jira demo version is left in place while issues still reference it.
+
+## Architecture
+
+- **Jira global page and Issue Panel:** Forge UI Kit screens call Forge resolvers. The Release Gate selects a project/release, shows score evidence, proposes actions, gathers checkbox approval, and re-scores after execution. The Issue Panel scopes its evaluation to the selected issue’s own `fixVersion` when available.
+- **Jira and Confluence services:** Product REST requests use the invoking user’s Forge authorization. Jira issues and version data drive the score. Confluence content is searched and inspected for release notes, rollback, and QA sign-off indicators.
+- **Scoring and Path to GO:** A pure score engine applies configured deductions and the 80/55 verdict thresholds. The path preview separates score-changing automation from human fixes and predicts score with the same scoring rules.
+- **Forge Key-Value Storage:** `@forge/kvs` stores 30-minute remediation plans and installation/site/project-scoped demo provenance. A removal request deletes only recorded demo IDs; records skipped or reused during loading are not automatically tracked as newly created.
+- **Rovo Agent:** The agent evaluates, proposes a stored plan, then applies only explicitly confirmed action IDs from that plan. It uses `asUser` product requests and rejects expired, mismatched, repeated, or unknown actions.
+- **Forge MCP module:** `rovo:mcp` exposes `check-release-readiness`, `my-release-blockers`, and `path-to-go-preview`. These are read-only; Jira searches paginate with `nextPageToken` and a safe upper bound.
+
+**Confirmation boundary:** Confirmation is a stored-plan protocol enforced by the app: apply requires the stored plan ID, selected action IDs, and explicit confirmation fields. It is not a human-identity check and does not independently prove who supplied those confirmation values.
 
 ## OAuth scopes
 
-| Scope | Why ShipGuard needs it |
-| --- | --- |
-| `read:jira-work` | Read projects, versions, issues, priorities, and issue details for release scoring. |
-| `write:jira-work` | Post a report comment, execute user-approved Jira fixes, and create or remove ShipGuard demo issues. |
-| `read:jira-user` | Resolve Jira user identity for user-requested assignment actions. |
-| `read:confluence-content.all` | Read Confluence page bodies to check release notes, rollback plans, and QA sign-off. |
-| `read:confluence-content.summary` | Read Confluence content summaries used during release-page search. |
-| `search:confluence` | Search for release documentation by title and CQL. |
-| `manage:jira-project` | Create a ShipGuard demo release version and remove that version with Jira's current version-removal operation. Jira still enforces the acting user's project administration permission. |
-| `read:space:confluence` | Find an accessible Confluence space for the demo rollback page. |
-| `read:page:confluence` | Find an existing demo page by title and verify its ShipGuard marker before reusing or removing it. |
-| `write:page:confluence` | Create the ShipGuard demo rollback page. |
-| `delete:page:confluence` | Remove only the ShipGuard-managed demo rollback page when the user removes demo data. |
-| `storage:app` | Store each proposed Path to GO plan briefly on Forge so approval can execute only the selected actions from that plan. Plans expire after 30 minutes and are isolated by Forge per app installation and product. |
+This table mirrors `permissions.scopes` in `manifest.yml`.
 
-Product requests made from a user action use Forge `asUser` authentication so Jira and Confluence enforce the acting user's own access.
+| Scope | Used for |
+| --- | --- |
+| `read:jira-work` | Read Jira projects, versions, priorities, issues, and issue details for evaluation and evidence. |
+| `write:jira-work` | User-approved Jira assignment, comments, and follow-up issues; create and remove managed demo issues. |
+| `read:jira-user` | Read Jira user profiles for current-user and reporter-based assignment suggestions. |
+| `read:confluence-content.all` | Read matching Confluence page bodies to check documentation indicators. |
+| `read:confluence-content.summary` | Read content summaries returned while searching for release documentation. |
+| `search:confluence` | Search Confluence for release documentation. |
+| `manage:jira-project` | Create demo release versions; Jira still enforces the acting user’s project administration permission. |
+| `read:space:confluence` | Find accessible Confluence spaces for demo content. |
+| `read:page:confluence` | Search, inspect, and verify managed Confluence pages. |
+| `write:page:confluence` | Create demo documentation and an editable rollback draft. |
+| `delete:page:confluence` | Remove a Confluence demo page only when its stored ID is supplied by the removal flow. |
+| `storage:app` | Store temporary remediation plans and created-record provenance in Forge storage. |
+
+## Local verification
+
+Run `node --test` for the unit suite. Run `forge lint` from the app root to validate Forge manifest and module wiring. This draft does not include a production deployment or a verified Forge sharing link.

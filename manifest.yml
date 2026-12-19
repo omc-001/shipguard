@@ -54,7 +54,7 @@ modules:
           title: Project Key
           type: string
           required: false
-          description: Optional Jira project key (for example, SG or CLSD). Leave empty to auto-detect the active project.
+          description: Optional Jira project key. Leave empty to auto-detect the active project.
         versionName:
           title: Release Version
           type: string
@@ -142,8 +142,8 @@ modules:
         projectKey:
           title: Project Key
           type: string
-          required: false
-          description: Optional Jira project key (defaults to SG).
+          required: true
+          description: Jira project key containing the release.
         versionName:
           title: Release Version
           type: string
@@ -165,8 +165,8 @@ modules:
         projectKey:
           title: Project Key
           type: string
-          required: false
-          description: Optional Jira project key (defaults to SG).
+          required: true
+          description: Jira project key to search for release blockers.
         versionName:
           title: Release Version
           type: string

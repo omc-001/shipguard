@@ -82,8 +82,8 @@ const App = () => {
       } else {
         setVersionName('');
       }
-    } catch (err) {
-      setError(err?.message || 'Failed to evaluate release readiness.');
+    } catch {
+      setError('ShipGuard could not evaluate this release. Check Jira access and try again.');
     } finally {
       setLoading(false);
     }
@@ -114,8 +114,8 @@ const App = () => {
       setCommentBanner(
         `Posted ShipGuard Gate Report (${res.verdict} — ${res.score}/100) to ${res.issueKey}.`
       );
-    } catch (err) {
-      setCommentBanner(err?.message || 'Could not post comment (create at least 1 Jira ticket first).');
+    } catch {
+      setCommentBanner('Could not post the report. Check Jira access and try again.');
     } finally {
       setPostingComment(false);
     }
@@ -137,8 +137,8 @@ const App = () => {
       if (res?.updatedEvaluation) {
         setData(res.updatedEvaluation);
       }
-    } catch (err) {
-      setError(err?.message || 'Failed to execute remediation actions.');
+    } catch {
+      setError('Could not complete the approved actions. Review the action results and try again.');
     } finally {
       setExecutingPlan(false);
     }
@@ -165,8 +165,8 @@ const App = () => {
       setDemoReleases(result.releases || []);
       setDemoScenario('');
       await loadGate({ projectKey: selectedKey, versionName: result.versionName, demoScenario: '' });
-    } catch (err) {
-      setDemoOutcome({ appearance: 'error', title: 'Could not load demo data', details: [err?.message || 'Check project permissions and try again.'] });
+    } catch {
+      setDemoOutcome({ appearance: 'error', title: 'Could not load demo data', details: ['Check project permissions and try again.'] });
     } finally {
       setDemoBusy('');
     }
@@ -192,8 +192,8 @@ const App = () => {
       setSampleHistory(null);
       setDemoReleases([]);
       await loadGate({ projectKey: selectedKey, versionName: '', demoScenario: '' });
-    } catch (err) {
-      setDemoOutcome({ appearance: 'error', title: 'Could not remove demo data', details: [err?.message || 'Check project permissions and try again.'] });
+    } catch {
+      setDemoOutcome({ appearance: 'error', title: 'Could not remove demo data', details: ['Check project permissions and try again.'] });
     } finally {
       setDemoBusy('');
     }
@@ -204,8 +204,8 @@ const App = () => {
     try {
       const result = await invoke('getSampleReleaseHistory');
       setSampleHistory(result);
-    } catch (err) {
-      setDemoOutcome({ appearance: 'error', title: 'Could not load sample history', details: [err?.message || 'Try again.'] });
+    } catch {
+      setDemoOutcome({ appearance: 'error', title: 'Could not load sample history', details: ['Check Jira access and try again.'] });
     } finally {
       setHistoryLoading(false);
     }

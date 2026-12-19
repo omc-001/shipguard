@@ -70,7 +70,7 @@ export function analyzeConfluencePage(page, siteUrl = '') {
 export async function fetchConfluenceReleaseData(requestConfluence, route, options = {}) {
   const terms = [options.versionName, options.projectName, options.projectKey, 'Release']
     .filter(Boolean)
-    .map((t) => String(t).replace(/"/g, ''));
+    .map((t) => String(t).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, ' '));
 
   const titleClauses = terms.map((t) => `title ~ "${t}"`).join(' OR ');
   const cql = `type = "page" AND (${titleClauses}) ORDER BY lastmodified DESC`;

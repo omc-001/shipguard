@@ -195,16 +195,18 @@ export function buildPathToGoActions(evaluation) {
   });
 
   const staleEvidence = deductions.find((item) => item.ruleId === 'STALE_IN_PROGRESS')?.evidence || [];
-  const staleIssue = open.find((issue) => isIssueKeyForProject(issue.key, projectKey) && staleEvidence.some((item) => item.label === issue.key));
-  if (staleIssue) actions.push({
-    id: `nudge-${staleIssue.key}`, type: 'comment', issueKey: staleIssue.key,
-    label: `Post a check-in on stale issue ${staleIssue.key}`,
-    detail: 'Asks the owner for a current status and blockers; this comment alone does not recover score.',
-    commentLines: ['ShipGuard release check-in', 'Please update the current status, next step, and any blocker for this stale release issue.'],
-  });
+  const staleKeys = new Set(staleEvidence.map((item) => item.label));
+  for (const issue of open.filter((item) => isIssueKeyForProject(item.key, projectKey) && staleKeys.has(item.key)).slice(0, 5)) {
+    actions.push({
+      id: `nudge-${issue.key}`, type: 'comment', issueKey: issue.key,
+      label: `Post a check-in on stale issue ${issue.key}`,
+      detail: 'Asks the owner for a current status and blockers; this comment alone does not recover score.',
+      commentLines: ['ShipGuard release check-in', 'Please update the current status, next step, and any blocker for this stale release issue.'],
+    });
+  }
 
-  const blocker = open.find((issue) => isIssueKeyForProject(issue.key, projectKey) && ['blocker', 'highest'].includes(String(issue.priority || '').toLowerCase()));
-  if (blocker && projectKey) actions.push({
+  const blockers = open.filter((issue) => isIssueKeyForProject(issue.key, projectKey) && ['blocker', 'highest'].includes(String(issue.priority || '').toLowerCase()));
+  for (const blocker of blockers.slice(0, 5)) actions.push({
     id: `subtask-${blocker.key}`, type: 'subtask', issueKey: blocker.key, projectKey,
     summary: `[ShipGuard] Verify release blocker ${blocker.key}`,
     label: `Create a blocker follow-up subtask under ${blocker.key}`,
@@ -212,13 +214,15 @@ export function buildPathToGoActions(evaluation) {
   });
 
   const missingAcEvidence = deductions.find((item) => item.ruleId === 'MISSING_AC')?.evidence || [];
-  const missingAc = issues.find((issue) => isIssueKeyForProject(issue.key, projectKey) && missingAcEvidence.some((item) => item.label === issue.key));
-  if (missingAc) actions.push({
-    id: `request-ac-${missingAc.key}`, type: 'comment', issueKey: missingAc.key,
-    label: `Request acceptance criteria on ${missingAc.key}`,
-    detail: 'Requests testable criteria; the score changes after the issue is edited and re-evaluated.',
-    commentLines: ['ShipGuard request: please add testable Acceptance Criteria (Given/When/Then or verification steps) to this issue.'],
-  });
+  const missingAcKeys = new Set(missingAcEvidence.map((item) => item.label));
+  for (const issue of open.filter((item) => isIssueKeyForProject(item.key, projectKey) && missingAcKeys.has(item.key)).slice(0, 5)) {
+    actions.push({
+      id: `request-ac-${issue.key}`, type: 'comment', issueKey: issue.key,
+      label: `Request acceptance criteria on ${issue.key}`,
+      detail: 'Requests testable criteria; the score changes after the issue is edited and re-evaluated.',
+      commentLines: ['ShipGuard request: please add testable Acceptance Criteria (Given/When/Then or verification steps) to this issue.'],
+    });
+  }
 
   if (!evaluation.confluence?.hasRollbackPlan) {
     if (evaluation.confluence?.available !== false && evaluation.confluence?.spaceId) {
@@ -518,8 +522,7 @@ export async function postGateReportComment({
   });
 
   if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Failed to post comment to ${issueKey} (${res.status}): ${errText}`);
+    throw new Error(`Failed to post the ShipGuard report comment (HTTP ${res.status}).`);
   }
 
   return {

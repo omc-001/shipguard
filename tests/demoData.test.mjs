@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  escapeHtml,
   DEMO_LABEL,
   DEMO_MARKER,
   DEMO_PAGE_TITLE,
@@ -221,7 +222,7 @@ describe('ShipGuard demo data', () => {
     assert.ok(removed.warnings.some((warning) => warning.includes('still has issues attached')));
   });
 
-  it('shows Confluence validation details when demo page creation is rejected', async () => {
+  it('does not expose Confluence error payloads when demo page creation is rejected', async () => {
     const api = makeDemoApi();
     const requestConfluence = async (path, options = {}) => {
       if (path.startsWith('/wiki/api/v2/pages?') && options.method === 'POST') {
@@ -233,10 +234,11 @@ describe('ShipGuard demo data', () => {
     const result = await loadDemoData({ ...api, requestConfluence, route, projectKey: 'SG' });
 
     assert.equal(result.ok, false);
-    assert.ok(result.warnings.some((warning) => warning.includes('The page body is invalid.')));
+    assert.ok(result.warnings.some((warning) => warning.includes('A Confluence demo page could not be created')));
+    assert.equal(result.warnings.some((warning) => warning.includes('The page body is invalid.')), false);
   });
 
-  it('shows Confluence error payloads that do not use a message field', async () => {
+  it('does not expose structured Confluence error payloads in warnings', async () => {
     const api = makeDemoApi();
     const requestConfluence = async (path, options = {}) => {
       if (path.startsWith('/wiki/api/v2/pages?') && options.method === 'POST') {
@@ -247,7 +249,12 @@ describe('ShipGuard demo data', () => {
 
     const result = await loadDemoData({ ...api, requestConfluence, route, projectKey: 'SG' });
 
-    assert.ok(result.warnings.some((warning) => warning.includes('A page with this title already exists.')));
+    assert.ok(result.warnings.some((warning) => warning.includes('A Confluence demo page could not be created')));
+    assert.equal(result.warnings.some((warning) => warning.includes('A page with this title already exists.')), false);
+  });
+
+  it('escapes dynamic text before placing it in Confluence storage HTML', () => {
+    assert.equal(escapeHtml('<img src=x onerror="boom"> & \'x\''), '&lt;img src=x onerror=&quot;boom&quot;&gt; &amp; &#39;x&#39;');
   });
 
   it('loads demo releases into a non-default selected Jira project', async () => {
