@@ -1,8 +1,6 @@
-# ShipGuard — Release Gate Judge Pack (Draft)
+# ShipGuard — Release Gate
 
-> **Distribution TODO:** Replace `[FORGE SHARING LINK]` with the verified judge installation link before sharing this pack. The app’s repository and manifest do not contain that link.
->
-> **MCP setup TODO:** Configure the Forge MCP connection in the judge’s VS Code before the demo. Use the endpoint and setup instructions from the team’s verified Forge distribution; this draft intentionally does not invent a URL or client configuration.
+[Install ShipGuard on Jira & Confluence](https://developer.atlassian.com/console/install/8655452a-b5df-425d-90ef-c3db3889bad3?signature=AYABeANs%2Bjy7xACTMzkmj3hyg10AAAADAAdhd3Mta21zAEthcm46YXdzOmttczpwcy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBwBpMqjdQTprSv9czNf7RmgAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDMYHcQq6IgJGd3x4qAIBEIA7An5hhNsV0Vml1kQJ09g1Boyn96K9FUNGLUrXcKkvyPHE1MsEa2AkIP5feovwa3kqHI0ovuIpqmKS1AQAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgEz2tgnViaNQ9p77KBk%2BsBNAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMDe90hy48Wa5dvYqtAgEQgDsp5nooMJBu8zPRUXi09swL7jBvZdEhR%2Bz0iSOKEmSjsM9bPRJ3vkMv1kmslP%2BT%2BvAEW%2FrICsBKB7TASAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAQxnCkdwfR8EwTdGPy62vyYAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzGE3YxQqznv%2BjTdl8CARCAO4Df3RChdg8KEIsR4aOKmlXAE5DQa44%2FTI1inXgiw4fnFe52lXUvVuzIqoHYXdNMr3g60Yk3Y9Qidv9NAgAAAAAMAAAQAAAAAAAAAAAAAAAAAKkOgR6diTYOYdFDv8LOE2D%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKlopiOoXr6ko4IxegWHEeGRQ8dR3PYhpu8M7wkJMiCr1dKcUidDIqDwXRUAiiPPRb8HMNw3lSvd%2BdyYkfvKqRRyKM%3D&product=confluence&product=jira)
 
 ## What ShipGuard does
 
@@ -16,13 +14,13 @@ When Confluence is unavailable, not permitted, or cannot be verified, the Conflu
 
 Have the app installed and the Forge MCP connection configured before starting the five-minute walkthrough.
 
-1. Install ShipGuard using the verified Forge sharing link: **[FORGE SHARING LINK]**. Open **ShipGuard Release Gate** from Jira’s Apps navigation. If prompted, choose a Jira project you can access.
+1. Install ShipGuard using the link above. Open **ShipGuard Release Gate** from Jira’s Apps navigation. If prompted, choose a Jira project you can access.
 2. Click **Load demo data** once. ShipGuard creates or reuses its three demo release fixtures in the selected project. If a demo result includes warnings, review them before continuing.
 3. Click **Almost Ready**, **Blocked**, and **Ready to Go** to inspect each release score and its evidence. On a freshly created fixture, **Almost Ready** starts below GO and re-scores at **85 (GO)** after owner assignment. If the loader reuses existing demo issues, the live score reflects their current Jira fields.
 4. In **Almost Ready**, review **ShipGuard can do now** and **Your team must do**. Select the offered owner-assignment checkbox, click **Approve & Execute Selected**, and review the result and **Before → After** score card. Only selected actions from the stored plan are executed.
 5. Open a Jira issue in the release and inspect the **ShipGuard Readiness** Issue Panel. It evaluates the issue’s own `fixVersion` when present and shows the release score and the issue’s net score impact. **Open Full Gate** returns to the Release Gate.
 6. In **Ask Rovo**, open **ShipGuard Release Gatekeeper**. Ask it to evaluate the project and release. Then ask it to propose a Path to GO plan, review the plan ID and action IDs, explicitly confirm the action IDs, and let it apply that stored plan. The app requires the stored plan, current user/site/project/version identity, selected action IDs, `approved=true`, and `CONFIRM`; plans expire after 30 minutes.
-7. In VS Code, select the preconfigured ShipGuard Forge MCP connection and call `path-to-go-preview` with the selected Jira project key and `ShipGuard Demo — Almost Ready` as `versionName`. Also try the read-only `check-release-readiness` and `my-release-blockers` tools. MCP tools do not execute remediation actions.
+7. In VS Code, select the preconfigured ShipGuard Forge MCP connection and call `path-to-go-preview` with the selected Jira project key and `ShipGuard Demo — Almost Ready` as `versionName`. Also try the read-only `check-release-readiness` and `my-release-blockers` tools. MCP tools do not execute remediation actions. See [skill.md](skill.md) at the repository root for third-party AI agent instructions.
 8. Optionally click **Remove demo data**. Removal uses only exact IDs recorded by ShipGuard when it created records. Reused or older records that were never recorded are not automatically adopted for deletion. A Jira demo version is left in place while issues still reference it.
 
 ## Architecture
@@ -57,4 +55,5 @@ This table mirrors `permissions.scopes` in `manifest.yml`.
 
 ## Local verification
 
-Run `node --test` for the unit suite. Run `forge lint` from the app root to validate Forge manifest and module wiring. This draft does not include a production deployment or a verified Forge sharing link.
+Run `node --test` for the unit suite. Run `forge lint` from the app root to validate Forge manifest and module wiring.
+
